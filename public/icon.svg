@@ -1,5 +1,3 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect x="9" y="9" width="110" height="110" rx="30" fill="#172554"/>
-  <rect x="24" y="24" width="80" height="80" rx="21" fill="#F8FAFC"/>
-  <path d="M42 65 57 80 88 47" fill="none" stroke="#0DAD91" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <image href="./planner-logo.png?v=6" width="512" height="512" />
 </svg>

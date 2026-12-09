@@ -1,4 +1,4 @@
-const CACHE = 'student-planner-v5';
+const CACHE = 'student-planner-v6';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './planner-logo.png'];
 
 self.addEventListener('install', event => {

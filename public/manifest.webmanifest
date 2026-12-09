@@ -1,20 +1,20 @@
 {
   "name": "پلنر",
   "short_name": "پلنر",
-  "description": "برنامه‌ریزی، وظایف و موعدها در یک‌جا",
-  "lang": "fa",
+  "description": "پلنر؛ برنامه‌ریزی، وظایف و موعدها در یک‌جا",
+  "lang": "fa-IR",
   "dir": "rtl",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#F8FAFC",
-  "theme_color": "#172554",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [
     {
-      "src": "./planner-logo.png",
+      "src": "./planner-logo.png?v=6",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any"
+      "purpose": "any maskable"
     }
   ]
 }

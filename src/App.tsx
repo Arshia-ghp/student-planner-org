@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
 import { CalendarDays, CheckCircle2, Circle, Clock3, Cloud, Plus, Trash2, Pencil, BookOpen, ListTodo, CalendarClock, LayoutDashboard, Settings, RefreshCw, Download, Upload, X, Sparkles, MapPin, AlertCircle, Check, Menu, Sun, Moon, Monitor } from 'lucide-react'
 import type { ClassEvent, Deadline, PlannerData, Priority, Task } from './types'
 import { days, emptyData, priorityRank } from './types'
-import { loadData, saveData, mergeData } from './storage'
+import { loadData, saveData, mergeData, normalizePlannerData } from './storage'
 import { formatDate, formatJalaliInput, gregorianToJalali, jalaliMonthLength, jalaliMonthName, jalaliMonthStartWeekday, jalaliToGregorian, persianDigits, persianWeekdays, remainingDays, todayLabel, todayISO } from './date'
 
 type Tab = 'overview'|'week'|'tasks'|'deadlines'|'settings'
@@ -22,26 +22,45 @@ const colors = ['#7c6cf2','#23a6a1','#e5a33d','#e16b91','#4b8bd8','#70a86a']
 const priorityText: Record<Priority,string> = { urgent:'فوری', important:'مهم', normal:'عادی' }
 const kindText = { exam:'امتحان', deadline:'ددلاین', event:'رویداد' }
 
+function validateAppsScriptUrl(url:string) {
+  const trimmed=url.trim()
+  if (!trimmed) throw new Error('نشانی وب‌اپ Google Apps Script را وارد کن.')
+  let parsed:URL
+  try { parsed=new URL(trimmed) } catch { throw new Error('نشانی همگام‌سازی معتبر نیست.') }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'script.google.com' || !parsed.pathname.includes('/macros/s/') || !parsed.pathname.endsWith('/exec')) {
+    throw new Error('نشانی باید آدرس Web app در Google Apps Script باشد و به /exec ختم شود.')
+  }
+  return parsed.toString()
+}
+
 async function postRemoteData(url:string, pin:string, data:PlannerData) {
-  // Google Apps Script does not expose a normal CORS API response to this static site.
-  // A text/plain POST is a simple request; the following JSONP GET verifies the saved data.
-  await fetch(url, {
-    method: 'POST',
-    mode: 'no-cors',
-    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ pin, data })
+  const endpoint=validateAppsScriptUrl(url)
+  // ارسال text/plain در حالت no-cors از preflight مرورگر جلوگیری می‌کند.
+  // نتیجه ذخیره‌سازی بلافاصله با درخواست JSONP در getRemoteData تأیید می‌شود.
+  await fetch(endpoint, {
+    method:'POST',
+    mode:'no-cors',
+    headers:{'Content-Type':'text/plain;charset=utf-8'},
+    body:JSON.stringify({pin,data}),
+    cache:'no-store'
   })
 }
 
 function getRemoteData(url:string, pin:string):Promise<SyncResponse> {
   return new Promise((resolve,reject)=>{
+    let endpoint:string
+    try { endpoint=validateAppsScriptUrl(url) } catch(error) { reject(error); return }
     const callbackName='__plannerSync_'+Math.random().toString(36).slice(2)
     const script=document.createElement('script')
-    const timer=window.setTimeout(()=>{cleanup();reject(new Error('مهلت اتصال تمام شد'))},20000)
+    const timer=window.setTimeout(()=>{cleanup();reject(new Error('مهلت ارتباط با Google Apps Script تمام شد'))},20000)
     const cleanup=()=>{window.clearTimeout(timer);delete (window as any)[callbackName];script.remove()}
-    ;(window as any)[callbackName]=(payload:SyncResponse)=>{cleanup();resolve(payload)}
-    script.onerror=()=>{cleanup();reject(new Error('دریافت اطلاعات از فضای ابری ناموفق بود'))}
-    script.src=`${url}?pin=${encodeURIComponent(pin)}&callback=${callbackName}&t=${Date.now()}`
+    ;(window as any)[callbackName]=(payload:SyncResponse)=>{
+      cleanup()
+      if(!payload || typeof payload!=='object') { reject(new Error('پاسخ فضای ابری قابل خواندن نیست')); return }
+      resolve(payload)
+    }
+    script.onerror=()=>{cleanup();reject(new Error('دریافت اطلاعات از Google Apps Script ناموفق بود؛ دسترسی به script.google.com را بررسی کن'))}
+    script.src=`${endpoint}?pin=${encodeURIComponent(pin)}&callback=${callbackName}&t=${Date.now()}`
     document.body.appendChild(script)
   })
 }
@@ -55,6 +74,9 @@ export default function App() {
   const [syncPin,setSyncPin] = useState(localStorage.getItem('planner-sync-pin') || '')
   const [syncState,setSyncState] = useState('فقط روی همین دستگاه')
   const [busy,setBusy] = useState(false)
+  const syncInFlight = useRef(false)
+  const syncRunner = useRef<((direction?:'both'|'push'|'pull')=>Promise<void>) | null>(null)
+  const [syncReady,setSyncReady] = useState(false)
   const [mobileMenu,setMobileMenu] = useState(false)
   const [palette,setPalette] = useState<Palette>(()=>{
     const saved=localStorage.getItem('planner-palette')
@@ -100,33 +122,72 @@ export default function App() {
   function toggleTask(task:Task) { updateTask({...task,done:!task.done,updatedAt:Date.now()}) }
 
   async function sync(direction:'both'|'push'|'pull'='both') {
-    if(!syncUrl.trim() || !syncPin.trim()) { setSyncState('ابتدا نشانی وب‌اپ و کد همگام‌سازی را وارد کن'); setTab('settings'); return }
-    setBusy(true); setSyncState('در حال ارتباط با فضای ابری…')
-    localStorage.setItem('planner-sync-url',syncUrl.trim()); localStorage.setItem('planner-sync-pin',syncPin.trim())
+    if (syncInFlight.current) return
+    if(!syncUrl.trim() || !syncPin.trim()) {
+      setSyncReady(false)
+      setSyncState('برای اتصال، کد یکسان را در تنظیمات هر دو دستگاه وارد کن')
+      if(direction!=='both') setTab('settings')
+      return
+    }
+    syncInFlight.current = true
+    setBusy(true)
+    setSyncState('در حال همگام‌سازی…')
+    localStorage.setItem('planner-sync-url',syncUrl.trim())
+    localStorage.setItem('planner-sync-pin',syncPin.trim())
     try {
       if(direction==='push') {
-        await postRemoteData(syncUrl, syncPin, data)
-        const check=await getRemoteData(syncUrl, syncPin)
-        if(check.error) throw new Error(check.error)
+        await postRemoteData(syncUrl.trim(), syncPin.trim(), data)
+        const check=await getRemoteData(syncUrl.trim(), syncPin.trim())
+        if(check.error || !check.ok) throw new Error(check.error || 'پاسخ فضای ابری معتبر نیست')
         if(JSON.stringify(check.data)!==JSON.stringify(data)) throw new Error('تأیید ذخیره‌سازی با داده ارسالی مطابقت ندارد')
         setSyncState('اطلاعات با موفقیت در فضای ابری ذخیره شد')
       } else {
-        const payload=await getRemoteData(syncUrl, syncPin)
-        if(payload.error) throw new Error(payload.error)
-        const remote=(payload.data||emptyData) as PlannerData
+        const payload=await getRemoteData(syncUrl.trim(), syncPin.trim())
+        if(payload.error || !payload.ok) throw new Error(payload.error || 'پاسخ فضای ابری معتبر نیست')
+        const remote=normalizePlannerData(payload.data) || emptyData
         const merged=direction==='pull'?remote:mergeData(data,remote)
-        setData(merged)
+        if(JSON.stringify(merged)!==JSON.stringify(data)) setData(merged)
         if(direction==='both') {
-          await postRemoteData(syncUrl, syncPin, merged)
-          const check=await getRemoteData(syncUrl, syncPin)
-          if(check.error) throw new Error(check.error)
+          await postRemoteData(syncUrl.trim(), syncPin.trim(), merged)
+          const check=await getRemoteData(syncUrl.trim(), syncPin.trim())
+          if(check.error || !check.ok) throw new Error(check.error || 'پاسخ فضای ابری معتبر نیست')
           if(JSON.stringify(check.data)!==JSON.stringify(merged)) throw new Error('ذخیره‌سازی انجام شد اما تأیید نهایی دریافت نشد؛ دوباره همگام‌سازی کن')
         }
         setSyncState(direction==='pull'?'اطلاعات ابری دریافت شد':'همگام‌سازی دوطرفه با موفقیت انجام شد')
       }
-    } catch(e) { setSyncState('خطا در همگام‌سازی؛ نشانی و دسترسی را بررسی کن. '+(e instanceof Error?e.message:'')) }
-    finally { setBusy(false) }
+      setSyncReady(true)
+    } catch(e) {
+      setSyncReady(false)
+      setSyncState('همگام‌سازی ناموفق بود: '+(e instanceof Error?e.message:'خطای ناشناخته'))
+    } finally {
+      syncInFlight.current = false
+      setBusy(false)
+    }
   }
+  syncRunner.current = sync
+
+  // First sync when this device opens, then check every minute while visible.
+  // Local edits are synchronized after a short debounce once the first merge succeeds.
+  useEffect(()=>{
+    if(!syncUrl.trim() || !syncPin.trim()) { setSyncReady(false); return }
+    const run = () => { if(document.visibilityState==='visible') void syncRunner.current?.('both') }
+    const first = window.setTimeout(run, 900)
+    const interval = window.setInterval(run, 60000)
+    window.addEventListener('focus', run)
+    document.addEventListener('visibilitychange', run)
+    return ()=>{
+      window.clearTimeout(first)
+      window.clearInterval(interval)
+      window.removeEventListener('focus', run)
+      document.removeEventListener('visibilitychange', run)
+    }
+  },[syncUrl,syncPin])
+
+  useEffect(()=>{
+    if(!syncReady || !syncUrl.trim() || !syncPin.trim()) return
+    const timer=window.setTimeout(()=>{ void syncRunner.current?.('both') },1600)
+    return ()=>window.clearTimeout(timer)
+  },[data,syncReady,syncUrl,syncPin])
 
   function exportBackup() {
     const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'})
@@ -135,7 +196,16 @@ export default function App() {
   function importBackup(file?:File) {
     if(!file) return
     const reader=new FileReader()
-    reader.onload=()=>{try{const p=JSON.parse(String(reader.result)) as PlannerData; if(!Array.isArray(p.tasks)||!Array.isArray(p.classes)||!Array.isArray(p.deadlines)) throw new Error(); setData(mergeData(data,p)); alert('نسخه پشتیبان وارد شد')}catch{alert('فایل انتخاب‌شده معتبر نیست')}}; reader.readAsText(file)
+    reader.onload=()=>{
+      try {
+        const parsed=JSON.parse(String(reader.result)) as unknown
+        const normalized=normalizePlannerData(parsed)
+        if(!normalized) throw new Error('ساختار فایل شناخته نشد')
+        setData(mergeData(data,normalized))
+        alert('اطلاعات فایل با موفقیت وارد شد؛ موارد موجود حفظ شدند و موارد تازه اضافه شدند.')
+      } catch(e) { alert(e instanceof Error ? `فایل پشتیبان قابل خواندن نیست: ${e.message}` : 'فایل انتخاب‌شده معتبر نیست') }
+    }
+    reader.readAsText(file)
   }
 
   const nav = [
@@ -150,13 +220,13 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><PlannerLogo/></div><div><b>پلنر</b><small>برنامه‌ریزی، یک‌جا</small></div><button className="mobile-close" onClick={()=>setMobileMenu(false)}><X/></button></div>
       <div className="side-label">فضای کاری</div>
       <nav>{nav.map(n=><button key={n.id} className={`nav-item ${tab===n.id?'active':''}`} onClick={()=>{setTab(n.id);setMobileMenu(false)}}><n.icon size={19}/><span>{n.label}</span>{n.id==='tasks'&&pending.length>0&&<em>{pending.length}</em>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="sync-mini"><span className={`status-dot ${syncState.includes('انجام شد')?'online':''}`}></span><div><b>وضعیت همگام‌سازی</b><small>{(['همگام‌سازی دوطرفه با موفقیت انجام شد','اطلاعات با موفقیت در فضای ابری ذخیره شد','اطلاعات ابری دریافت شد'].includes(syncState))?'متصل':'محلی / آفلاین'}</small></div></div><p>نسخه ۱.۰.۰</p></div>
+      <div className="sidebar-bottom"><div className="sync-mini"><span className={`status-dot ${syncState.includes('انجام شد')?'online':''}`}></span><div><b>وضعیت همگام‌سازی</b><small>{(['همگام‌سازی دوطرفه با موفقیت انجام شد','اطلاعات با موفقیت در فضای ابری ذخیره شد','اطلاعات ابری دریافت شد'].includes(syncState))?'متصل':'محلی / آفلاین'}</small></div></div><p>نسخه ۱.۱.۰</p></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><button className="hamburger" onClick={()=>setMobileMenu(true)}><Menu/></button><div className="breadcrumb">پلنر <span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><span className="today-chip"><CalendarDays size={15}/>{todayLabel()}</span><button className="icon-btn" title="همگام‌سازی" onClick={()=>sync()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button><div className="avatar" aria-label="لوگوی پلنر"><PlannerLogo/></div></div></header>
       <div className="page-content">
         {tab==='overview'&&<section>
-          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png" alt="نشان پلنر؛ وظیفه انجام‌شده" /></div></div>
+          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png?v=6" alt="نشان پلنر؛ وظیفه انجام‌شده" /></div></div>
           <div className="stats-grid">
             <Stat icon={<BookOpen/>} label="برنامه‌های هفتگی" value={activeClasses.length} tone="violet" hint="کلاس و فعالیت ثابت"/>
             <Stat icon={<ListTodo/>} label="کارهای باقی‌مانده" value={pending.length} tone="blue" hint={`${activeTasks.filter(x=>x.done).length} کار تکمیل‌شده`}/>
@@ -176,14 +246,14 @@ export default function App() {
         {tab==='week'&&<section><PageTitle title="برنامه هفتگی" desc="کلاس‌ها و فعالیت‌های تکرارشونده‌ات را در روز و ساعت مشخص ثبت کن." action="افزودن برنامه" onAction={()=>open('class')}/><div className="week-grid">{days.map((day,i)=><div className="day-column" key={day}><div className="day-heading">{day}<span>{activeClasses.filter(c=>c.day===i).length}</span></div>{activeClasses.filter(c=>c.day===i).sort((a,b)=>a.start.localeCompare(b.start)).map(c=><div className="class-card" key={c.id} style={{'--event-color':c.color} as CSSProperties}><div className="class-time">{c.start} – {c.end}</div><b>{c.title}</b>{c.location&&<small><MapPin size={12}/>{c.location}</small>}<div className="card-actions"><button onClick={()=>open('class',c)} title="ویرایش"><Pencil size={13}/></button><button onClick={()=>remove('class',c.id)} title="حذف"><Trash2 size={13}/></button></div></div>)}<button className="add-inline" onClick={()=>open('class',{day:i})}><Plus size={14}/> افزودن</button></div>)}</div><p className="hint-line">نکته: هر برنامه هفتگی به‌صورت تکرارشونده در همان روز نمایش داده می‌شود. برای جلسه یا همایش یک‌باره از بخش «امتحانات و رویدادها» استفاده کن.</p></section>}
         {tab==='tasks'&&<section><PageTitle title="کارها و وظایف" desc="اولویت بده تا مهم‌ترین کارها همیشه بالاتر دیده شوند." action="افزودن وظیفه" onAction={()=>open('task')}/><div className="priority-summary"><span className="p-urgent">● فوری: {pending.filter(t=>t.priority==='urgent').length}</span><span className="p-important">● مهم: {pending.filter(t=>t.priority==='important').length}</span><span className="p-normal">● عادی: {pending.filter(t=>t.priority==='normal').length}</span></div><div className="panel"><div className="panel-head"><div><h2>فهرست وظایف</h2><p>ترتیب نمایش: فوری، مهم، عادی</p></div><span className="count-pill">{pending.length} باقی‌مانده</span></div>{sortedTasks.length?<div className="task-list">{sortedTasks.map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>open('task',t)} onDelete={()=>remove('task',t.id)}/>)}</div>:<Empty icon={<CheckCircle2/>} title="همه کارها انجام شده‌اند" desc="برای شروع، یک وظیفه جدید اضافه کن." action={()=>open('task')}/>}</div>{activeTasks.some(t=>t.done)&&<div className="panel completed-panel"><h3>کارهای انجام‌شده</h3>{activeTasks.filter(t=>t.done).map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>open('task',t)} onDelete={()=>remove('task',t.id)}/>)}</div>}</section>}
         {tab==='deadlines'&&<section><PageTitle title="امتحانات، ددلاین‌ها و رویدادها" desc="تاریخ‌ها را ثبت کن؛ فهرست به‌صورت خودکار بر اساس نزدیک‌ترین موعد مرتب می‌شود." action="ثبت رویداد جدید" onAction={()=>open('deadline')}/><div className="deadline-banner"><div className="banner-icon"><CalendarClock size={27}/></div><div><b>هیچ موعد مهمی را از دست نده</b><p>روزهای باقی‌مانده برای هر مورد به‌صورت خودکار محاسبه می‌شود.</p></div></div><div className="panel"><div className="panel-head"><div><h2>تقویم موعدها</h2><p>از نزدیک‌ترین تاریخ تا دورترین تاریخ</p></div><span className="count-pill">{activeDeadlines.length} مورد</span></div>{sortedDeadlines.length?<div className="deadline-table">{sortedDeadlines.map(d=><div className="deadline-table-row" key={d.id}><div className={`kind-icon ${d.kind}`}><CalendarClock size={19}/></div><div className="deadline-info"><b>{d.title}</b><span>{kindText[d.kind]} · {formatDate(d.date)} {d.time&&`· ${d.time}`}</span>{d.notes&&<small>{d.notes}</small>}</div><div className={`remaining ${remainingDays(d.date)<0?'past':remainingDays(d.date)===0?'today':''}`}>{remainingDays(d.date)<0?`${Math.abs(remainingDays(d.date))} روز گذشته`:remainingDays(d.date)===0?'امروز':`${remainingDays(d.date)} روز مانده`}</div><div className="row-actions"><button onClick={()=>open('deadline',d)}><Pencil size={15}/></button><button onClick={()=>remove('deadline',d.id)}><Trash2 size={15}/></button></div></div>)}</div>:<Empty icon={<CalendarClock/>} title="هنوز موعدی ثبت نکرده‌ای" desc="تاریخ امتحان یا ددلاین بعدی را اضافه کن." action={()=>open('deadline')}/>}</div></section>}
-        {tab==='settings'&&<section><PageTitle title="تنظیمات پلنر" desc="ظاهر برنامه را مطابق سلیقه‌ات تنظیم کن و اطلاعاتت را بین دستگاه‌ها همگام نگه دار."/><div className="panel appearance-panel"><div className="settings-title"><Sparkles size={21}/><div><h2>ظاهر برنامه</h2><p>رنگ‌ها و شیوه نمایش را هر زمان خواستی تغییر بده.</p></div></div><div className="appearance-group"><div className="appearance-copy"><b>حالت نمایش</b><small>روشن، تاریک یا هماهنگ با دستگاه</small></div><div className="mode-options">{([{id:'light' as DisplayMode,label:'روشن',icon:Sun},{id:'dark' as DisplayMode,label:'تاریک',icon:Moon},{id:'system' as DisplayMode,label:'خودکار',icon:Monitor}] ).map(option=><button type="button" key={option.id} className={`mode-option ${displayMode===option.id?'selected':''}`} aria-pressed={displayMode===option.id} onClick={()=>setDisplayMode(option.id)}><option.icon size={16}/>{option.label}</button>)}</div></div><div className="appearance-group palette-group"><div className="appearance-copy"><b>ترکیب رنگی</b><small>یکی از چهار پوسته رنگی را انتخاب کن</small></div><div className="palette-options">{paletteOptions.map(option=><button type="button" key={option.id} className={`palette-option ${palette===option.id?'selected':''}`} aria-pressed={palette===option.id} onClick={()=>setPalette(option.id)}><span className="palette-swatches">{option.swatches.map((swatch,index)=><i key={index} style={{background:swatch}}/>)}</span><span>{option.label}</span>{palette===option.id&&<Check size={15}/>}</button>)}</div></div><div className="appearance-preview"><span className="preview-dot"/><span>پیش‌نمایش انتخاب فعلی</span><b>{paletteOptions.find(option=>option.id===palette)?.label}</b><small>{displayMode==='system'?'هماهنگ با تنظیمات دستگاه':displayMode==='dark'?'حالت تاریک':'حالت روشن'}</small></div></div><div className="settings-grid"><div className="panel"><div className="settings-title"><Cloud size={21}/><div><h2>اتصال ابری</h2><p>با Google Sheets اطلاعاتت بین گوشی و لپ‌تاپ مشترک می‌شود.</p></div></div><label className="field-label">نشانی وب‌اپ Google Apps Script</label><input className="field" dir="ltr" value={syncUrl} onChange={e=>setSyncUrl(e.target.value)} placeholder="https://script.google.com/macros/s/.../exec"/><label className="field-label">کد همگام‌سازی (SYNC_PIN)</label><input className="field" value={syncPin} onChange={e=>setSyncPin(e.target.value)} placeholder="یک کد محرمانه که خودت تعیین می‌کنی"/><div className="sync-status"><span className="status-dot"></span>{syncState}</div><div className="button-row"><button className="btn-primary" disabled={busy} onClick={()=>sync('both')}><RefreshCw size={16}/> همگام‌سازی دوطرفه</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('push')}>ارسال به ابر</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('pull')}>دریافت از ابر</button></div><div className="notice"><AlertCircle size={17}/><span>برای فعال‌شدن همگام‌سازی، ابتدا فایل <b>google-apps-script/Code.gs</b> را طبق راهنمای پروژه در Google Apps Script نصب و Deploy کن. صرفاً واردکردن کد کافی نیست.</span></div></div><div className="panel"><div className="settings-title"><Download size={21}/><div><h2>پشتیبان‌گیری و انتقال</h2><p>یک نسخه از تمام اطلاعاتت ذخیره یا بازیابی کن.</p></div></div><div className="backup-card"><Download/><div><b>خروجی گرفتن از اطلاعات</b><small>ذخیره فایل JSON شامل برنامه‌ها، وظایف و رویدادها</small></div><button className="btn-secondary" onClick={exportBackup}>دریافت نسخه پشتیبان</button></div><div className="backup-card"><Upload/><div><b>بازیابی اطلاعات</b><small>واردکردن فایل پشتیبانی که قبلاً گرفته‌ای</small></div><label className="btn-secondary upload-label">انتخاب فایل<input type="file" accept=".json,application/json" onChange={e=>importBackup(e.target.files?.[0])}/></label></div><div className="notice"><AlertCircle size={17}/><span>پاک‌کردن داده‌های مرورگر ممکن است اطلاعات محلی را حذف کند. قبل از آن نسخه پشتیبان بگیر یا همگام‌سازی ابری را انجام بده.</span></div></div></div></section>}
+        {tab==='settings'&&<section><PageTitle title="تنظیمات پلنر" desc="ظاهر برنامه را مطابق سلیقه‌ات تنظیم کن و اطلاعاتت را بین دستگاه‌ها همگام نگه دار."/><div className="panel appearance-panel"><div className="settings-title"><Sparkles size={21}/><div><h2>ظاهر برنامه</h2><p>رنگ‌ها و شیوه نمایش را هر زمان خواستی تغییر بده.</p></div></div><div className="appearance-group"><div className="appearance-copy"><b>حالت نمایش</b><small>روشن، تاریک یا هماهنگ با دستگاه</small></div><div className="mode-options">{([{id:'light' as DisplayMode,label:'روشن',icon:Sun},{id:'dark' as DisplayMode,label:'تاریک',icon:Moon},{id:'system' as DisplayMode,label:'خودکار',icon:Monitor}] ).map(option=><button type="button" key={option.id} className={`mode-option ${displayMode===option.id?'selected':''}`} aria-pressed={displayMode===option.id} onClick={()=>setDisplayMode(option.id)}><option.icon size={16}/>{option.label}</button>)}</div></div><div className="appearance-group palette-group"><div className="appearance-copy"><b>ترکیب رنگی</b><small>یکی از چهار پوسته رنگی را انتخاب کن</small></div><div className="palette-options">{paletteOptions.map(option=><button type="button" key={option.id} className={`palette-option ${palette===option.id?'selected':''}`} aria-pressed={palette===option.id} onClick={()=>setPalette(option.id)}><span className="palette-swatches">{option.swatches.map((swatch,index)=><i key={index} style={{background:swatch}}/>)}</span><span>{option.label}</span>{palette===option.id&&<Check size={15}/>}</button>)}</div></div><div className="appearance-preview"><span className="preview-dot"/><span>پیش‌نمایش انتخاب فعلی</span><b>{paletteOptions.find(option=>option.id===palette)?.label}</b><small>{displayMode==='system'?'هماهنگ با تنظیمات دستگاه':displayMode==='dark'?'حالت تاریک':'حالت روشن'}</small></div></div><div className="settings-grid"><div className="panel"><div className="settings-title"><Cloud size={21}/><div><h2>اتصال ابری</h2><p>اطلاعات گوشی و لپ‌تاپ در یک فضای مشترک نگهداری می‌شود.</p></div></div><label className="field-label">نشانی Web app در Google Apps Script</label><input className="field" dir="ltr" value={syncUrl} onChange={e=>setSyncUrl(e.target.value)} placeholder="https://script.google.com/macros/s/.../exec"/><label className="field-label">کد محرمانه همگام‌سازی</label><input className="field" type="password" autoComplete="new-password" value={syncPin} onChange={e=>setSyncPin(e.target.value)} placeholder="همان کد را در هر دو دستگاه وارد کن"/><div className="sync-status"><span className="status-dot"></span>{syncState}</div><div className="button-row"><button className="btn-primary" disabled={busy} onClick={()=>sync('both')}><RefreshCw size={16}/> همگام‌سازی دوطرفه</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('push')}>ارسال به ابر</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('pull')}>دریافت از ابر</button></div><div className="notice"><AlertCircle size={17}/><span>سایت روی همین GitHub Pages باقی می‌ماند. فقط یک‌بار Google Apps Script را طبق راهنما Deploy کن؛ سپس نشانی /exec و یک PIN محرمانه را در هر دو دستگاه وارد کن. پس از اولین اتصال، تغییرات به‌صورت خودکار پس از ویرایش، هنگام بازگشت به برنامه و هر ۶۰ ثانیه همگام می‌شوند. اطلاعات در Google Sheets حساب خودت ذخیره می‌شود.</span></div></div><div className="panel"><div className="settings-title"><Download size={21}/><div><h2>پشتیبان‌گیری و انتقال</h2><p>یک نسخه از تمام اطلاعاتت ذخیره یا بازیابی کن.</p></div></div><div className="backup-card"><Download/><div><b>خروجی گرفتن از اطلاعات</b><small>ذخیره فایل JSON شامل برنامه‌ها، وظایف و رویدادها</small></div><button className="btn-secondary" onClick={exportBackup}>دریافت نسخه پشتیبان</button></div><div className="backup-card"><Upload/><div><b>بازیابی اطلاعات</b><small>واردکردن فایل پشتیبانی که قبلاً گرفته‌ای</small></div><label className="btn-secondary upload-label">انتخاب فایل<input type="file" accept=".json,application/json" onChange={e=>{importBackup(e.target.files?.[0]);e.currentTarget.value=''}}/></label></div><div className="notice"><AlertCircle size={17}/><span>پاک‌کردن داده‌های مرورگر ممکن است اطلاعات محلی را حذف کند. قبل از آن نسخه پشتیبان بگیر یا همگام‌سازی ابری را انجام بده.</span></div></div></div></section>}
       </div>
     </main>
     {modal&&<EditorModal type={modal} initial={editing} onClose={()=>setModal('')} onSave={(v:any)=>{if(modal==='task')updateTask(v);if(modal==='class')updateClass(v);if(modal==='deadline')updateDeadline(v);setModal('')}}/>}
   </div>
 }
 
-function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png" alt="لوگوی پلنر"/>}
+function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png?v=6" alt="لوگوی پلنر"/>}
 
 function Stat({icon,label,value,tone,hint}:{icon:ReactNode;label:string;value:string|number;tone:string;hint:string}) {return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-copy"><span>{label}</span><strong>{value}</strong><small>{hint}</small></div></div>}
 function PageTitle({title,desc,action,onAction}:{title:string;desc:string;action?:string;onAction?:()=>void}){return <div className="page-title"><div><h1>{title}</h1><p>{desc}</p></div>{action&&<button className="btn-primary" onClick={onAction}><Plus size={17}/>{action}</button>}</div>}
