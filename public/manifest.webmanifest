@@ -1,12 +1,13 @@
 {
-  "name": "پلنر دانشجویی",
-  "short_name": "پلنر من",
+  "name": "پلنر",
+  "short_name": "پلنر",
+  "description": "برنامه‌ریزی، وظایف و موعدها در یک‌جا",
   "lang": "fa",
   "dir": "rtl",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f5f6fb",
-  "theme_color": "#10172a",
+  "background_color": "#F8FAFC",
+  "theme_color": "#172554",
   "icons": [{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
 }
