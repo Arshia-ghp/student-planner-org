@@ -1,5 +1,5 @@
-const CACHE = 'student-planner-v4';
-const SHELL = ['./', './index.html', './manifest.webmanifest', './icon.svg', './planner-logo.png'];
+const CACHE = 'student-planner-v5';
+const SHELL = ['./', './index.html', './manifest.webmanifest', './planner-logo.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
