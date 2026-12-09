@@ -4,7 +4,7 @@ import { CalendarDays, CheckCircle2, Circle, Clock3, Cloud, Plus, Trash2, Pencil
 import type { ClassEvent, Deadline, PlannerData, Priority, Task } from './types'
 import { days, emptyData, priorityRank } from './types'
 import { loadData, saveData, mergeData } from './storage'
-import { formatDate, remainingDays, todayLabel, todayISO } from './date'
+import { formatDate, formatJalaliInput, gregorianToJalali, jalaliMonthLength, jalaliMonthName, jalaliMonthStartWeekday, jalaliToGregorian, persianDigits, persianWeekdays, remainingDays, todayLabel, todayISO } from './date'
 
 type Tab = 'overview'|'week'|'tasks'|'deadlines'|'settings'
 type SyncResponse = { ok: boolean; data?: PlannerData; error?: string }
@@ -156,7 +156,7 @@ export default function App() {
       <header className="topbar"><button className="hamburger" onClick={()=>setMobileMenu(true)}><Menu/></button><div className="breadcrumb">پلنر <span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><span className="today-chip"><CalendarDays size={15}/>{todayLabel()}</span><button className="icon-btn" title="همگام‌سازی" onClick={()=>sync()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button><div className="avatar" aria-label="لوگوی پلنر"><PlannerLogo/></div></div></header>
       <div className="page-content">
         {tab==='overview'&&<section>
-          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><div className="art-orbit">✦</div><CalendarDays size={66}/></div></div>
+          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png" alt="نشان پلنر؛ وظیفه انجام‌شده" /></div></div>
           <div className="stats-grid">
             <Stat icon={<BookOpen/>} label="برنامه‌های هفتگی" value={activeClasses.length} tone="violet" hint="کلاس و فعالیت ثابت"/>
             <Stat icon={<ListTodo/>} label="کارهای باقی‌مانده" value={pending.length} tone="blue" hint={`${activeTasks.filter(x=>x.done).length} کار تکمیل‌شده`}/>
@@ -183,13 +183,55 @@ export default function App() {
   </div>
 }
 
-function PlannerLogo(){return <svg className="planner-logo" viewBox="0 0 128 128" role="img" aria-label="لوگوی پلنر"><rect x="9" y="9" width="110" height="110" rx="30" fill="#172554"/><rect x="24" y="24" width="80" height="80" rx="21" fill="#F8FAFC"/><path d="M42 65 57 80 88 47" fill="none" stroke="#0DAD91" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png" alt="لوگوی پلنر"/>}
 
 function Stat({icon,label,value,tone,hint}:{icon:ReactNode;label:string;value:string|number;tone:string;hint:string}) {return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-copy"><span>{label}</span><strong>{value}</strong><small>{hint}</small></div></div>}
 function PageTitle({title,desc,action,onAction}:{title:string;desc:string;action?:string;onAction?:()=>void}){return <div className="page-title"><div><h1>{title}</h1><p>{desc}</p></div>{action&&<button className="btn-primary" onClick={onAction}><Plus size={17}/>{action}</button>}</div>}
 function Empty({icon,title,desc,action}:{icon:ReactNode;title:string;desc:string;action:()=>void}){return <div className="empty-state"><div>{icon}</div><b>{title}</b><p>{desc}</p><button className="btn-secondary" onClick={action}><Plus size={15}/> افزودن مورد جدید</button></div>}
 function TaskRow({task,onToggle,onEdit,onDelete}:{task:Task;onToggle:()=>void;onEdit:()=>void;onDelete:()=>void}){return <div className={`task-row ${task.done?'is-done':''}`}><button className="check-button" onClick={onToggle}>{task.done?<CheckCircle2 size={21}/>:<Circle size={21}/>}</button><div className="task-main"><b>{task.title}</b>{task.due&&<small><Clock3 size={12}/>{formatDate(task.due)}</small>}</div><span className={`priority-badge ${task.priority}`}>{priorityText[task.priority]}</span><div className="row-actions"><button onClick={onEdit} title="ویرایش"><Pencil size={15}/></button><button onClick={onDelete} title="حذف"><Trash2 size={15}/></button></div></div>}
 function DeadlineRow({item}:{item:Deadline}){const n=remainingDays(item.date);return <div className="deadline-row"><div className={`kind-icon ${item.kind}`}><CalendarClock size={18}/></div><div className="deadline-info"><b>{item.title}</b><small>{kindText[item.kind]} · {formatDate(item.date)}</small></div><span className={`remaining ${n===0?'today':''}`}>{n<0?'گذشته':n===0?'امروز':`${n} روز`}</span></div>}
+function JalaliDatePicker({value,onChange,required=false,placeholder='انتخاب تاریخ شمسی'}:{value:string;onChange:(value:string)=>void;required?:boolean;placeholder?:string}){
+  const initialParts=value?gregorianToJalali(value):gregorianToJalali(todayISO())
+  const [open,setOpen]=useState(false)
+  const [view,setView]=useState({jy:initialParts.jy,jm:initialParts.jm})
+  const selected=value?gregorianToJalali(value):null
+  const today=gregorianToJalali(todayISO())
+  const offset=jalaliMonthStartWeekday(view.jy,view.jm)
+  const monthLength=jalaliMonthLength(view.jy,view.jm)
+  const cells=Array.from({length:offset+monthLength},(_,index)=>index<offset?null:index-offset+1)
+  function changeMonth(delta:number){
+    let jy=view.jy, jm=view.jm+delta
+    if(jm<1){jm=12;jy-=1}
+    if(jm>12){jm=1;jy+=1}
+    setView({jy,jm})
+  }
+  function choose(day:number){onChange(jalaliToGregorian(view.jy,view.jm,day));setOpen(false)}
+  function showPicker(){
+    const parts=value?gregorianToJalali(value):gregorianToJalali(todayISO())
+    setView({jy:parts.jy,jm:parts.jm})
+    setOpen(value=>!value)
+  }
+  return <div className="jalali-picker">
+    <div className="jalali-picker-input-wrap">
+      <input className="field jalali-picker-input" type="text" value={value?formatJalaliInput(value):''} placeholder={placeholder} readOnly required={required} onClick={showPicker} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showPicker()}}} aria-haspopup="dialog" aria-expanded={open}/>
+      <button className="jalali-picker-trigger" type="button" onClick={showPicker} aria-label="باز کردن تقویم شمسی"><CalendarDays size={17}/></button>
+    </div>
+    {open&&<div className="jalali-calendar" role="dialog" aria-label="تقویم شمسی">
+      <div className="jalali-calendar-head">
+        <button type="button" className="jalali-month-nav" onClick={()=>changeMonth(-1)} aria-label="ماه قبل">‹</button>
+        <strong>{jalaliMonthName(view.jm)} {persianDigits(view.jy)}</strong>
+        <button type="button" className="jalali-month-nav" onClick={()=>changeMonth(1)} aria-label="ماه بعد">›</button>
+      </div>
+      <div className="jalali-calendar-grid jalali-weekdays">{persianWeekdays.map((day,index)=><span key={day} title={day}>{['ش','ی','د','س','چ','پ','ج'][index]}</span>)}</div>
+      <div className="jalali-calendar-grid jalali-calendar-days">{cells.map((day,index)=>day===null?<span className="jalali-day-empty" key={`empty-${index}`}/>:<button type="button" key={day} className={`jalali-day ${selected&&selected.jy===view.jy&&selected.jm===view.jm&&selected.jd===day?'selected':''} ${today.jy===view.jy&&today.jm===view.jm&&today.jd===day?'today':''}`} onClick={()=>choose(day)} aria-label={`${persianDigits(day)} ${jalaliMonthName(view.jm)} ${persianDigits(view.jy)}`}>{persianDigits(day)}</button>)}</div>
+      <div className="jalali-calendar-footer">
+        <button type="button" onClick={()=>{onChange(todayISO());setView({jy:today.jy,jm:today.jm});setOpen(false)}}>امروز</button>
+        {!required&&<button type="button" onClick={()=>{onChange('');setOpen(false)}}>پاک کردن</button>}
+      </div>
+    </div>}
+  </div>
+}
+
 function EditorModal({type,initial,onClose,onSave}:{type:'task'|'class'|'deadline';initial:any;onClose:()=>void;onSave:(v:any)=>void}){
   const [title,setTitle]=useState(initial?.title||'')
   const [priority,setPriority]=useState<Priority>(initial?.priority||'normal')
@@ -207,9 +249,9 @@ function EditorModal({type,initial,onClose,onSave}:{type:'task'|'class'|'deadlin
   const heading=type==='task'?'وظیفه':type==='class'?'برنامه هفتگی':'امتحان یا رویداد'
   function submit(e:FormEvent){e.preventDefault();if(!title.trim())return;if(type==='class' && start>=end){alert('ساعت پایان باید بعد از ساعت شروع باشد.');return;}const base={id:initial?.id||uid(),title:title.trim(),updatedAt:Date.now(),notes};if(type==='task')onSave({...base,priority,due:due||undefined,done:initial?.done||false});else if(type==='class')onSave({...base,day:Number(day),start,end,color,location});else onSave({...base,date,time:time||undefined,kind})}
   return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><form className="modal" onSubmit={submit}><div className="modal-head"><div><span className="eyebrow">مدیریت برنامه‌ها</span><h2>{isEdit?'ویرایش':'افزودن'} {heading}</h2></div><button type="button" className="icon-btn" onClick={onClose}><X/></button></div><label className="field-label">عنوان</label><input autoFocus className="field" value={title} onChange={e=>setTitle(e.target.value)} placeholder={type==='task'?'مثلاً حل تمرین الکترونیک':'عنوان مورد را وارد کن'} required/>
-    {type==='task'&&<><label className="field-label">اولویت</label><div className="priority-options">{(['urgent','important','normal'] as Priority[]).map(p=><button type="button" key={p} className={`priority-choice ${p} ${priority===p?'selected':''}`} onClick={()=>setPriority(p)}>{priorityText[p]}</button>)}</div><label className="field-label">مهلت انجام (اختیاری)</label><input className="field" type="date" value={due} onChange={e=>setDue(e.target.value)}/></>}
+    {type==='task'&&<><label className="field-label">اولویت</label><div className="priority-options">{(['urgent','important','normal'] as Priority[]).map(p=><button type="button" key={p} className={`priority-choice ${p} ${priority===p?'selected':''}`} onClick={()=>setPriority(p)}>{priorityText[p]}</button>)}</div><label className="field-label">مهلت انجام (اختیاری)</label><JalaliDatePicker value={due} onChange={setDue} placeholder="انتخاب تاریخ شمسی"/></>}
     {type==='class'&&<><div className="form-two"><div><label className="field-label">روز هفته</label><select className="field" value={day} onChange={e=>setDay(e.target.value)}>{days.map((d,i)=><option value={i} key={d}>{d}</option>)}</select></div><div><label className="field-label">محل برگزاری (اختیاری)</label><input className="field" value={location} onChange={e=>setLocation(e.target.value)} placeholder="مثلاً کلاس ۲۰۴"/></div></div><div className="form-two"><div><label className="field-label">ساعت شروع</label><input className="field" type="time" value={start} onChange={e=>setStart(e.target.value)} required/></div><div><label className="field-label">ساعت پایان</label><input className="field" type="time" value={end} onChange={e=>setEnd(e.target.value)} required/></div></div><label className="field-label">رنگ برنامه</label><div className="color-options">{colors.map(c=><button type="button" key={c} aria-label="انتخاب رنگ" className={color===c?'chosen':''} style={{background:c}} onClick={()=>setColor(c)}/>)}</div></>}
-    {type==='deadline'&&<><label className="field-label">نوع مورد</label><div className="kind-options">{(['exam','deadline','event'] as Deadline['kind'][]).map(k=><button type="button" key={k} className={kind===k?'selected':''} onClick={()=>setKind(k)}>{kindText[k]}</button>)}</div><div className="form-two"><div><label className="field-label">تاریخ</label><input className="field" type="date" value={date} onChange={e=>setDate(e.target.value)} required/></div><div><label className="field-label">ساعت (اختیاری)</label><input className="field" type="time" value={time} onChange={e=>setTime(e.target.value)}/></div></div></>}
+    {type==='deadline'&&<><label className="field-label">نوع مورد</label><div className="kind-options">{(['exam','deadline','event'] as Deadline['kind'][]).map(k=><button type="button" key={k} className={kind===k?'selected':''} onClick={()=>setKind(k)}>{kindText[k]}</button>)}</div><div className="form-two"><div><label className="field-label">تاریخ</label><JalaliDatePicker value={date} onChange={setDate} required placeholder="انتخاب تاریخ شمسی"/></div><div><label className="field-label">ساعت (اختیاری)</label><input className="field" type="time" value={time} onChange={e=>setTime(e.target.value)}/></div></div></>}
     <label className="field-label">توضیحات (اختیاری)</label><textarea className="field textarea" rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="توضیحات بیشتر..."/><div className="modal-footer"><button type="button" className="btn-secondary" onClick={onClose}>انصراف</button><button className="btn-primary" type="submit"><Check size={16}/>{isEdit?'ذخیره تغییرات':'ثبت اطلاعات'}</button></div>
   </form></div>
 }

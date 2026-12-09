@@ -9,5 +9,5 @@
   "display": "standalone",
   "background_color": "#F8FAFC",
   "theme_color": "#172554",
-  "icons": [{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+  "icons": [{"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"},{"src":"./planner-logo.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]
 }
