@@ -180,3 +180,5 @@
 @media(max-width:700px) {
   .app-shell .welcome-art { width: 78px; height: 78px; margin: 0 0 0 5px; border-radius: 12px; }
 }
+
+.field-hint{margin:7px 0 0;color:#8b95a7;font-size:9px;line-height:1.8}.reminder-hint{display:flex;align-items:flex-start;gap:7px;margin-top:10px;padding:10px 11px;border:1px solid #dfece9;border-radius:9px;background:#f0f8f6;color:#4f8079;font-size:9px;line-height:1.9}.reminder-hint svg{flex-shrink:0;margin-top:2px}.app-shell[data-color-mode=dark] .field-hint{color:#9ba7ba}.app-shell[data-color-mode=dark] .reminder-hint{background:#142c2b;border-color:#28504b;color:#a8d5cb}

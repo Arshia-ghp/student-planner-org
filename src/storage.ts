@@ -72,25 +72,29 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
 
   const currentTasks=Array.isArray(raw.tasks) ? raw.tasks as any[] : []
   const oldTodos=Array.isArray(raw.todos) ? raw.todos as any[] : []
-  const tasks:Task[]=[...currentTasks.map((item,index):Task=>({
-    id:String(item.id || `task-${index}`),
-    title:String(item.title ?? item.text ?? 'وظیفه بدون عنوان'),
-    priority:normalizePriority(item.priority),
-    ...(normalizeDate(item.due) ? {due:normalizeDate(item.due)} : {}),
-    done:Boolean(item.done),
-    ...(item.notes ? {notes:String(item.notes)} : {}),
-    updatedAt:Number(item.updatedAt)||now+index,
-    ...(item.deleted?{deleted:true}:{})
-  })),...oldTodos.map((item,index):Task=>({
-    id:String(item.id || `legacy-task-${index}`),
-    title:String(item.title ?? item.text ?? 'وظیفه بدون عنوان'),
-    priority:normalizePriority(item.priority),
-    ...(normalizeDate(item.due) ? {due:normalizeDate(item.due)} : {}),
-    done:Boolean(item.done),
-    ...(item.notes ? {notes:String(item.notes)} : {}),
-    updatedAt:Number(item.updatedAt)||now+2000+index,
-    ...(item.deleted?{deleted:true}:{})
-  }))]
+  const normalizeTask=(item:any,index:number,legacy=false):Task=>{
+    const due=normalizeDate(item.due)
+    const requestedTime=typeof item.dueTime==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.dueTime) ? item.dueTime : undefined
+    // Existing tasks that only had a date are interpreted as due at the end of that day.
+    const dueTime=due ? (requestedTime || '23:59') : undefined
+    let dueAt=typeof item.dueAt==='string' && !Number.isNaN(Date.parse(item.dueAt)) ? new Date(item.dueAt).toISOString() : undefined
+    if(due && !dueAt) {
+      const [year,month,day]=due.split('-').map(Number)
+      const [hour,minute]=(dueTime || '23:59').split(':').map(Number)
+      dueAt=new Date(year,month-1,day,hour,minute,0,0).toISOString()
+    }
+    return {
+      id:String(item.id || `${legacy?'legacy-task':'task'}-${index}`),
+      title:String(item.title ?? item.text ?? 'وظیفه بدون عنوان'),
+      priority:normalizePriority(item.priority),
+      ...(due ? {due,dueTime,dueAt} : {}),
+      done:Boolean(item.done),
+      ...(item.notes ? {notes:String(item.notes)} : {}),
+      updatedAt:Number(item.updatedAt)||now+(legacy?2000:0)+index,
+      ...(item.deleted?{deleted:true}:{})
+    }
+  }
+  const tasks:Task[]=[...currentTasks.filter(Boolean).map((item,index)=>normalizeTask(item,index)),...oldTodos.filter(Boolean).map((item,index)=>normalizeTask(item,index,true))]
 
   return {tasks,classes,deadlines,revision:Number(raw.revision)||now}
 }
