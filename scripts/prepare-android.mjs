@@ -38,6 +38,23 @@ function copyTree(source, destination) {
   }
 }
 
+// The Capacitor Android template already creates
+// res/values/ic_launcher_background.xml with a color named
+// `ic_launcher_background`. Our custom android-assets bundle contains the
+// same resource in planner_colors.xml (black background). Remove the template
+// definition before copying the custom resources so AAPT does not fail with
+// a duplicate-resource error. The custom planner_colors.xml remains the single
+// source of truth for @color/ic_launcher_background.
+const defaultLauncherBackgroundPath = path.join(
+  androidRoot,
+  'res',
+  'values',
+  'ic_launcher_background.xml'
+)
+if (fs.existsSync(defaultLauncherBackgroundPath)) {
+  fs.rmSync(defaultLauncherBackgroundPath)
+}
+
 // Install the exact supplied Planner logo as Android launcher icon and status-bar icon.
 for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue
