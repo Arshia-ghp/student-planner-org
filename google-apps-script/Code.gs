@@ -1,18 +1,18 @@
-// پلنر: همگام‌سازی خصوصی با Google Sheets و یادآورهای Google Calendar
-// این فایل را در پروژه Google Apps Script خصوصی خودت قرار بده.
-// SYNC_PIN را فقط در پروژه خصوصی Apps Script تغییر بده و هرگز داخل GitHub منتشر نکن.
+// پلنر: همگام‌سازی خصوصی با Google Sheets + یادآوری مهلت وظایف
+// این فایل را در پروژه Google Apps Script خودت قرار بده.
+// PIN را فقط در Apps Script نگه دار و هرگز در GitHub منتشر نکن.
 const SYNC_PIN = 'CHANGE_THIS_WITH_A_LONG_RANDOM_PIN';
 const SHEET_NAME = 'PlannerData';
-const TASK_EVENT_MAP_KEY = 'PLANNER_TASK_CALENDAR_EVENT_MAP';
-const LAST_REMINDER_STATUS_KEY = 'PLANNER_LAST_REMINDER_STATUS';
-const TASK_REMINDER_MINUTES = [1440, 720, 360, 120]; // 24h, 12h, 6h, 2h
+const REMINDER_LOG_SHEET = 'PlannerReminderLog';
+const REMINDER_HOURS = [24, 12, 6, 2];
+const REMINDER_TRIGGER_HANDLER = 'checkPlannerReminders';
 
 function doGet(e) {
   const callback = e && e.parameter ? (e.parameter.callback || '') : '';
   try {
     checkPin_(e && e.parameter ? (e.parameter.pin || '') : '');
     const lock = LockService.getScriptLock();
-    lock.waitLock(20000);
+    lock.waitLock(10000);
     let data;
     try {
       const sheet = getSheet_();
@@ -21,7 +21,7 @@ function doGet(e) {
     } finally {
       lock.releaseLock();
     }
-    return output_({ ok: true, data: data, reminders: getReminderStatus_() }, callback);
+    return output_({ ok: true, data: data }, callback);
   } catch (err) {
     return output_({ ok: false, error: String(err && err.message ? err.message : err) }, callback);
   }
@@ -35,41 +35,19 @@ function doPost(e) {
     validateData_(data);
 
     const lock = LockService.getScriptLock();
-    lock.waitLock(30000);
+    lock.waitLock(10000);
     let savedAt;
-    let reminderStatus;
     try {
       const sheet = getSheet_();
       sheet.getRange('A1').setValue(JSON.stringify(data));
       savedAt = new Date().toISOString();
-
-      // Calendar reminders are handled separately so a Calendar permission problem
-      // does not prevent the user's Planner data from being safely saved to Sheets.
-      try {
-        reminderStatus = syncTaskCalendarReminders_(data.tasks || []);
-      } catch (calendarError) {
-        reminderStatus = {
-          ok: false,
-          taskCount: 0,
-          reminderCount: 0,
-          error: String(calendarError && calendarError.message ? calendarError.message : calendarError)
-        };
-      }
-      reminderStatus.checkedAt = savedAt;
-      PropertiesService.getScriptProperties().setProperty(LAST_REMINDER_STATUS_KEY, JSON.stringify(reminderStatus));
     } finally {
       lock.releaseLock();
     }
-    return output_({ ok: true, savedAt: savedAt, reminders: reminderStatus }, '');
+    return output_({ ok: true, savedAt: savedAt }, '');
   } catch (err) {
     return output_({ ok: false, error: String(err && err.message ? err.message : err) }, '');
   }
-}
-
-function authorizePlannerCalendar() {
-  // Run this function manually once from the Apps Script editor to grant Calendar access.
-  // It only reads the default calendar ID and does not create an event.
-  return CalendarApp.getDefaultCalendar().getId();
 }
 
 function checkPin_(pin) {
@@ -104,139 +82,156 @@ function getSheet_() {
   return sheet;
 }
 
-function getReminderStatus_() {
-  const raw = PropertiesService.getScriptProperties().getProperty(LAST_REMINDER_STATUS_KEY);
-  if (!raw) return null;
-  try { return JSON.parse(raw); } catch (_) { return null; }
+function getReminderLogSheet_() {
+  const ss = getSheet_().getParent();
+  let sheet = ss.getSheetByName(REMINDER_LOG_SHEET);
+  if (!sheet) sheet = ss.insertSheet(REMINDER_LOG_SHEET);
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, 6).setValues([['eventKey', 'taskId', 'taskTitle', 'hoursBefore', 'dueAt', 'sentAt']]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
 }
 
-function syncTaskCalendarReminders_(tasks) {
-  const calendar = CalendarApp.getDefaultCalendar();
+/** Run this function exactly once manually from the Apps Script editor. */
+function setupPlannerReminders() {
+  checkPinSetup_();
+  const ownerEmail = Session.getEffectiveUser().getEmail();
+  if (!ownerEmail) {
+    throw new Error('ایمیل حساب مالک اسکریپت قابل تشخیص نیست. با همان حساب Google که پروژه را ساخته‌ای وارد Apps Script شو و دوباره اجرا کن.');
+  }
+
+  // Ensure the private spreadsheet and reminder log exist before enabling the trigger.
+  getSheet_();
+  getReminderLogSheet_();
+
+  // Avoid installing duplicate five-minute triggers.
+  ScriptApp.getProjectTriggers().forEach(function(trigger) {
+    if (trigger.getHandlerFunction() === REMINDER_TRIGGER_HANDLER) {
+      ScriptApp.deleteTrigger(trigger);
+    }
+  });
+
   const props = PropertiesService.getScriptProperties();
-  let eventMap = {};
-  try { eventMap = JSON.parse(props.getProperty(TASK_EVENT_MAP_KEY) || '{}'); } catch (_) { eventMap = {}; }
+  props.setProperty('REMINDER_EMAIL', ownerEmail);
+  props.setProperty('REMINDER_LAST_CHECK_MS', String(Date.now()));
 
-  const nowMs = Date.now();
-  const taskIds = {};
-  let taskCount = 0;
-  let reminderCount = 0;
-  let created = 0;
-  let updated = 0;
-  let removed = 0;
-  let skipped = 0;
+  ScriptApp.newTrigger(REMINDER_TRIGGER_HANDLER)
+    .timeBased()
+    .everyMinutes(5)
+    .create();
 
-  (tasks || []).forEach(function(task) {
-    if (!task || !task.id) return;
-    const taskId = String(task.id);
-    taskIds[taskId] = true;
-
-    const isActive = !task.done && !task.deleted && task.due && (task.dueAt || task.dueTime);
-    const oldEntry = eventMap[taskId];
-    const oldEventId = typeof oldEntry === 'string' ? oldEntry : (oldEntry && oldEntry.eventId ? oldEntry.eventId : '');
-    if (!isActive) {
-      if (oldEventId) {
-        const oldEvent = calendar.getEventById(oldEventId);
-        if (oldEvent) { oldEvent.deleteEvent(); removed += 1; }
-        delete eventMap[taskId];
-      }
-      return;
-    }
-
-    const dueAt = taskDueDate_(task);
-    if (!dueAt || isNaN(dueAt.getTime())) {
-      skipped += 1;
-      return;
-    }
-
-    const futureReminders = TASK_REMINDER_MINUTES.filter(function(minutes) {
-      return dueAt.getTime() - minutes * 60000 > nowMs + 60000;
-    });
-
-    // If every requested reminder time has already passed, do not create an event
-    // that can no longer produce any of the requested notifications.
-    if (dueAt.getTime() <= nowMs || futureReminders.length === 0) {
-      if (oldEventId) {
-        const expiredEvent = calendar.getEventById(oldEventId);
-        if (expiredEvent) { expiredEvent.deleteEvent(); removed += 1; }
-        delete eventMap[taskId];
-      }
-      skipped += 1;
-      return;
-    }
-
-    const signature = JSON.stringify({
-      title: String(task.title || 'وظیفه بدون عنوان'),
-      dueAt: dueAt.toISOString(),
-      notes: String(task.notes || ''),
-      done: Boolean(task.done),
-      deleted: Boolean(task.deleted)
-    });
-
-    if (oldEventId && oldEntry && typeof oldEntry === 'object' && oldEntry.signature === signature) {
-      taskCount += 1;
-      reminderCount += futureReminders.length;
-      return; // Avoid Calendar API calls and never reset timers on routine sync.
-    }
-    let event = oldEventId ? calendar.getEventById(oldEventId) : null;
-
-    const endAt = new Date(dueAt.getTime() + 5 * 60000);
-    const description = [
-      'این یادآور به‌صورت خودکار از برنامه پلنر ساخته شده است.',
-      'مهلت نهایی: ' + dueAt.toLocaleString(),
-      task.notes ? 'توضیحات: ' + String(task.notes) : ''
-    ].filter(Boolean).join('\n');
-    const title = 'مهلت پلنر: ' + String(task.title || 'وظیفه بدون عنوان');
-
-    if (event) {
-      event.setTitle(title);
-      event.setTime(dueAt, endAt);
-      event.setDescription(description);
-      event.removeAllReminders();
-      updated += 1;
-    } else {
-      event = calendar.createEvent(title, dueAt, endAt, { description: description });
-      created += 1;
-    }
-
-    event.setVisibility(CalendarApp.Visibility.PRIVATE);
-    event.setTransparency(CalendarApp.EventTransparency.TRANSPARENT);
-    futureReminders.forEach(function(minutes) { event.addPopupReminder(minutes); });
-    event.setTag('plannerTaskId', taskId);
-    event.setTag('plannerSignature', signature);
-    eventMap[taskId] = { eventId: event.getId(), signature: signature };
-    taskCount += 1;
-    reminderCount += futureReminders.length;
+  // A one-time test email confirms the destination and grants MailApp permission.
+  MailApp.sendEmail({
+    to: ownerEmail,
+    subject: 'پلنر: اعلان‌های مهلت فعال شدند',
+    body: 'اعلان‌های مهلت پلنر با موفقیت فعال شدند. از این پس برای وظایفی که تاریخ پایان دارند، ۲۴، ۱۲، ۶ و ۲ ساعت پیش از موعد ایمیل یادآوری ارسال می‌شود.\n\nاگر اعلان Gmail روی گوشی روشن باشد، این ایمیل‌ها به‌صورت اعلان گوشی نمایش داده می‌شوند.'
   });
 
-  // Remove Calendar events whose tasks no longer exist in the synced data.
-  Object.keys(eventMap).forEach(function(taskId) {
-    if (!taskIds[taskId]) {
-      const entry = eventMap[taskId];
-      const eventId = typeof entry === 'string' ? entry : (entry && entry.eventId ? entry.eventId : '');
-      const orphan = eventId ? calendar.getEventById(eventId) : null;
-      if (orphan) { orphan.deleteEvent(); removed += 1; }
-      delete eventMap[taskId];
-    }
-  });
-
-  props.setProperty(TASK_EVENT_MAP_KEY, JSON.stringify(eventMap));
-  return {
-    ok: true,
-    taskCount: taskCount,
-    reminderCount: reminderCount,
-    created: created,
-    updated: updated,
-    removed: removed,
-    skipped: skipped
-  };
+  Logger.log('Planner reminders enabled for: ' + ownerEmail);
+  return 'یادآوری‌ها فعال شدند. ایمیل آزمایشی به ' + ownerEmail + ' ارسال شد.';
 }
 
-function taskDueDate_(task) {
-  if (task.dueAt) return new Date(task.dueAt);
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(task.due || ''));
-  if (!match) return null;
-  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(String(task.dueTime || '')) ? task.dueTime : '23:59';
-  return Utilities.parseDate(match[1] + '-' + match[2] + '-' + match[3] + ' ' + time, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm');
+function checkPinSetup_() {
+  if (SYNC_PIN.indexOf('CHANGE_THIS') === 0) {
+    throw new Error('ابتدا مقدار SYNC_PIN را در بالای Code.gs با PIN محرمانه خودت جایگزین کن.');
+  }
+}
+
+/** Runs automatically every five minutes after setupPlannerReminders(). */
+function checkPlannerReminders() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return;
+
+  try {
+    checkPinSetup_();
+    const props = PropertiesService.getScriptProperties();
+    const recipient = props.getProperty('REMINDER_EMAIL') || Session.getEffectiveUser().getEmail();
+    if (!recipient) throw new Error('ایمیل مقصد یادآوری مشخص نیست. setupPlannerReminders را دوباره اجرا کن.');
+
+    const now = Date.now();
+    const dataSheet = getSheet_();
+    const raw = dataSheet.getRange('A1').getValue();
+    if (!raw) return;
+
+    const data = JSON.parse(String(raw));
+    validateData_(data);
+    const logSheet = getReminderLogSheet_();
+    const logLastRow = logSheet.getLastRow();
+    const loggedKeys = new Set();
+    if (logLastRow > 1) {
+      logSheet.getRange(2, 1, logLastRow - 1, 1).getValues().forEach(function(row) {
+        if (row[0]) loggedKeys.add(String(row[0]));
+      });
+    }
+
+    const dueReminders = [];
+    (data.tasks || []).forEach(function(task) {
+      if (!task || task.done || task.deleted) return;
+      const dueAt = getTaskDueAt_(task);
+      if (!dueAt || dueAt <= now) return;
+
+      REMINDER_HOURS.forEach(function(hours) {
+        const reminderAt = dueAt - hours * 60 * 60 * 1000;
+        const eventKey = String(task.id) + '|' + String(dueAt) + '|' + String(hours);
+        // Use the task's own last-edit timestamp rather than a global last-check
+        // window. This recovers reminders missed while the trigger was delayed or
+        // when setupPlannerReminders() was run after the reminder threshold.
+        const taskUpdatedAt = Number(task.updatedAt) || 0;
+        if (reminderAt <= now && reminderAt >= taskUpdatedAt && !loggedKeys.has(eventKey)) {
+          dueReminders.push({
+            eventKey: eventKey,
+            taskId: String(task.id),
+            title: String(task.title || 'وظیفه بدون عنوان'),
+            hoursBefore: hours,
+            dueAt: dueAt,
+            dueDisplay: String(task.dueDisplay || formatDueFallback_(task, dueAt))
+          });
+        }
+      });
+    });
+
+    if (dueReminders.length > 0) {
+      if (MailApp.getRemainingDailyQuota() < 1) {
+        throw new Error('سهمیه روزانه ارسال ایمیل تمام شده است؛ یادآوری‌ها در اجرای بعدی دوباره بررسی می‌شوند.');
+      }
+
+      const lines = dueReminders.map(function(item, index) {
+        return (index + 1) + ') ' + item.title + '\nمهلت: ' + item.dueDisplay + '\nزمان یادآوری: ' + item.hoursBefore + ' ساعت مانده به پایان مهلت';
+      });
+      const subject = 'پلنر: ' + dueReminders.length + ' یادآوری مهلت وظیفه';
+      const body = 'این یادآوری خودکار پلنر است.\n\n' + lines.join('\n\n') + '\n\nبرای جلوگیری از تکرار، هر یادآوری فقط یک‌بار ارسال می‌شود.';
+
+      MailApp.sendEmail({ to: recipient, subject: subject, body: body, name: 'پلنر' });
+
+      const sentAt = new Date().toISOString();
+      const rows = dueReminders.map(function(item) {
+        return [item.eventKey, item.taskId, item.title, item.hoursBefore, item.dueAt, sentAt];
+      });
+      logSheet.getRange(logSheet.getLastRow() + 1, 1, rows.length, 6).setValues(rows);
+    }
+
+    // Unsent reminder thresholds remain eligible until they are logged.
+    // A failed email is retried on the next trigger run.
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getTaskDueAt_(task) {
+  const stored = Number(task.dueAt);
+  if (Number.isFinite(stored) && stored > 0) return stored;
+  if (typeof task.due !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(task.due)) return 0;
+  const time = typeof task.dueTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(task.dueTime)
+    ? task.dueTime
+    : '23:59';
+  // Fallback for older records that have a date but no stored dueAt timestamp.
+  return Utilities.parseDate(task.due + ' ' + time, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm').getTime();
+}
+
+function formatDueFallback_(task, dueAt) {
+  const timeZone = Session.getScriptTimeZone();
+  return Utilities.formatDate(new Date(dueAt), timeZone, 'yyyy-MM-dd HH:mm');
 }
 
 function output_(obj, callback) {
