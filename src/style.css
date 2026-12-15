@@ -452,3 +452,53 @@ body,button,input,select,textarea{font-family:Vazirmatn,"IRANSansX","Segoe UI",T
   .app-shell[data-color-mode="dark"] .topbar{background:color-mix(in srgb,var(--surface) 90%,transparent)}
   .app-shell .mobile-bottom-nav{padding-bottom:calc(8px + env(safe-area-inset-bottom))}
 }
+
+
+/* NavaNote 1.3.2 — user-defined four-colour palette and update centre. */
+.app-shell[data-palette="custom"][data-color-mode="light"]{
+  --accent:var(--custom-primary);--accent-strong:var(--custom-primary);
+  --accent-soft:color-mix(in srgb,var(--custom-primary) 11%,#ffffff);
+  --sidebar-start:var(--custom-secondary);--sidebar-end:var(--custom-primary);
+  --page:color-mix(in srgb,var(--custom-tint) 24%,#f7f9fc);
+  --surface:#ffffff;--surface-muted:color-mix(in srgb,var(--custom-tint) 28%,#f4f6fa);
+  --border:color-mix(in srgb,var(--custom-secondary) 18%,#e5e9f0);
+}
+.app-shell[data-palette="custom"][data-color-mode="dark"]{
+  --accent:color-mix(in srgb,var(--custom-primary) 72%,#ffffff);
+  --accent-strong:color-mix(in srgb,var(--custom-primary) 48%,#ffffff);
+  --accent-soft:color-mix(in srgb,var(--custom-primary) 25%,#182234);
+  --sidebar-start:color-mix(in srgb,var(--custom-secondary) 42%,#080d16);
+  --sidebar-end:color-mix(in srgb,var(--custom-primary) 38%,#080d16);
+  --page:color-mix(in srgb,var(--custom-tint) 8%,#0d111b);
+  --surface:color-mix(in srgb,var(--custom-tint) 7%,#151b29);
+  --surface-muted:color-mix(in srgb,var(--custom-tint) 12%,#1b2434);
+  --border:color-mix(in srgb,var(--custom-secondary) 35%,#2a3447);
+}
+.app-shell[data-palette="custom"] .btn-primary,
+.app-shell[data-palette="custom"] .mobile-quick-add{color:var(--custom-on-primary)}
+.app-shell[data-palette="custom"] .nav-item.active{background:linear-gradient(105deg,var(--sidebar-start),var(--sidebar-end));color:#fff}
+.app-shell[data-palette="custom"] .welcome{background:linear-gradient(115deg,var(--sidebar-start),var(--sidebar-end));border:1px solid color-mix(in srgb,var(--custom-highlight) 30%,var(--border))}
+.app-shell[data-palette="custom"] .welcome .eyebrow{color:var(--custom-highlight)}
+.app-shell[data-palette="custom"] .stat-icon.violet{background:color-mix(in srgb,var(--custom-highlight) 18%,var(--surface));color:var(--custom-highlight)}
+.app-shell[data-palette="custom"] .preview-dot{background:var(--custom-primary);box-shadow:0 0 0 5px color-mix(in srgb,var(--custom-primary) 14%,transparent)}
+.custom-theme-panel{margin-top:17px;padding:16px;border:1px solid var(--border);border-radius:14px;background:var(--surface-muted)}
+.custom-theme-heading b,.custom-theme-heading small{display:block}
+.custom-theme-heading b{font-size:13px;color:var(--text-strong)}
+.custom-theme-heading small{font-size:11px;color:var(--muted);margin-top:4px;line-height:1.8}
+.custom-color-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px;margin-top:14px}
+.custom-color-field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 11px;border:1px solid var(--border);border-radius:11px;background:var(--surface);color:var(--text);font-size:12px}
+.custom-color-input{display:flex;align-items:center;gap:8px;direction:ltr}
+.custom-color-input input{width:37px;height:35px;padding:2px;border:1px solid var(--border);border-radius:8px;background:var(--surface);cursor:pointer}
+.custom-color-input code{font-size:10px;color:var(--muted)}
+.custom-theme-actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:13px}
+.custom-palette-option{border-style:dashed}
+.app-update-panel{margin-top:17px}
+.update-description{font-size:12px;line-height:1.9;color:var(--muted);margin:0 0 13px}
+.update-message{margin-top:10px;align-items:flex-start;line-height:1.9}
+@media(max-width:700px){
+ .custom-color-grid{grid-template-columns:1fr}
+ .custom-theme-panel{padding:13px}
+ .custom-color-field{min-height:52px}
+ .custom-theme-actions button{flex:1 1 150px}
+ .update-description{font-size:11px}
+}

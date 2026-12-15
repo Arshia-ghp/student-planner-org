@@ -1,4 +1,4 @@
-// روال: همگام‌سازی خصوصی با Google Sheets + یادآوری مهلت وظایف
+// NavaNote: همگام‌سازی خصوصی با Google Sheets + یادآوری مهلت وظایف
 // این فایل را در پروژه Google Apps Script خودت قرار بده.
 // PIN را فقط در Apps Script نگه دار و هرگز در GitHub منتشر نکن.
 const SYNC_PIN = 'CHANGE_THIS_WITH_A_LONG_RANDOM_PIN';
@@ -59,7 +59,7 @@ function checkPin_(pin) {
 
 function validateData_(data) {
   if (!data || !Array.isArray(data.tasks) || !Array.isArray(data.classes) || !Array.isArray(data.deadlines)) {
-    throw new Error('ساختار اطلاعات روال معتبر نیست.');
+    throw new Error('ساختار اطلاعات NavaNote معتبر نیست.');
   }
 }
 
@@ -125,8 +125,8 @@ function setupPlannerReminders() {
   // A one-time test email confirms the destination and grants MailApp permission.
   MailApp.sendEmail({
     to: ownerEmail,
-    subject: 'روال: اعلان‌های مهلت فعال شدند',
-    body: 'اعلان‌های مهلت روال با موفقیت فعال شدند. از این پس برای وظایفی که تاریخ پایان دارند، ۲۴، ۱۲، ۶ و ۲ ساعت پیش از موعد ایمیل یادآوری ارسال می‌شود.\n\nاگر اعلان Gmail روی گوشی روشن باشد، این ایمیل‌ها به‌صورت اعلان گوشی نمایش داده می‌شوند.'
+    subject: 'NavaNote: اعلان‌های مهلت فعال شدند',
+    body: 'اعلان‌های مهلت NavaNote با موفقیت فعال شدند. از این پس برای وظایفی که تاریخ پایان دارند، ۲۴، ۱۲، ۶ و ۲ ساعت پیش از موعد ایمیل یادآوری ارسال می‌شود.\n\nاگر اعلان Gmail روی گوشی روشن باشد، این ایمیل‌ها به‌صورت اعلان گوشی نمایش داده می‌شوند.'
   });
 
   Logger.log('Planner reminders enabled for: ' + ownerEmail);
@@ -200,10 +200,10 @@ function checkPlannerReminders() {
       const lines = dueReminders.map(function(item, index) {
         return toPersianDigits_(index + 1) + ') ' + item.title + '\nمهلت: ' + item.dueDisplay + '\nزمان یادآوری: ' + toPersianDigits_(item.hoursBefore) + ' ساعت مانده به پایان مهلت';
       });
-      const subject = 'روال: ' + toPersianDigits_(dueReminders.length) + ' یادآوری مهلت وظیفه';
-      const body = 'این یادآوری خودکار روال است.\n\n' + lines.join('\n\n') + '\n\nبرای جلوگیری از تکرار، هر یادآوری فقط یک‌بار ارسال می‌شود.';
+      const subject = 'NavaNote: ' + toPersianDigits_(dueReminders.length) + ' یادآوری مهلت وظیفه';
+      const body = 'این یادآوری خودکار NavaNote است.\n\n' + lines.join('\n\n') + '\n\nبرای جلوگیری از تکرار، هر یادآوری فقط یک‌بار ارسال می‌شود.';
 
-      MailApp.sendEmail({ to: recipient, subject: subject, body: body, name: 'روال' });
+      MailApp.sendEmail({ to: recipient, subject: subject, body: body, name: 'NavaNote' });
 
       const sentAt = new Date().toISOString();
       const rows = dueReminders.map(function(item) {

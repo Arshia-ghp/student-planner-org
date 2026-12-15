@@ -1,7 +1,7 @@
 {
-  "name": "روال",
-  "short_name": "روال",
-  "description": "روال؛ برنامه‌ریزی، وظایف و موعدها، هم‌قدم با زندگی",
+  "name": "NavaNote",
+  "short_name": "NavaNote",
+  "description": "NavaNote؛ برنامه‌ریزی و یادآوری، همه‌چیز یک‌جا",
   "lang": "fa-IR",
   "dir": "rtl",
   "start_url": "./",
