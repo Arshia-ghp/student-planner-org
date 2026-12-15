@@ -61,8 +61,8 @@ if (!gradle.includes('signingConfigs {')) {
   const signingBlock = [
     '    signingConfigs {',
     '        release {',
-    '            storeFile file(System.getenv("ANDROID_KEYSTORE_FILE"))
-            storeType "JKS"',
+    '            storeFile file(System.getenv("ANDROID_KEYSTORE_FILE"))',
+    '            storeType "JKS"',
     '            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")',
     '            keyAlias System.getenv("ANDROID_KEY_ALIAS")',
     '            keyPassword System.getenv("ANDROID_KEY_PASSWORD")',
