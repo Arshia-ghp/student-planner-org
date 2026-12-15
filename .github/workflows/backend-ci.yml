@@ -56,11 +56,11 @@ jobs:
       - name: TypeScript typecheck
         run: npm run typecheck
 
-      - name: Unit tests
-        run: npm test
-
       - name: Build backend
         run: npm run build
 
       - name: Apply PostgreSQL migrations
         run: npm run db:migrate
+
+      - name: Unit and database integration tests
+        run: npm test

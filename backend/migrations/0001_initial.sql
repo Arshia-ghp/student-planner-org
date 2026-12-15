@@ -30,8 +30,8 @@ CREATE TABLE IF NOT EXISTS auth_otp_challenges (
   phone_e164 VARCHAR(16) NOT NULL,
   purpose TEXT NOT NULL CHECK (purpose IN ('signup_login', 'phone_change')),
   code_hash BYTEA NOT NULL,
-  attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 6),
-  max_attempts SMALLINT NOT NULL DEFAULT 6 CHECK (max_attempts BETWEEN 1 AND 6),
+  attempts SMALLINT NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5),
+  max_attempts SMALLINT NOT NULL DEFAULT 5 CHECK (max_attempts BETWEEN 1 AND 5),
   resend_after TIMESTAMPTZ NOT NULL,
   expires_at TIMESTAMPTZ NOT NULL,
   consumed_at TIMESTAMPTZ,
@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS auth_otp_challenges (
 
 CREATE INDEX IF NOT EXISTS idx_auth_otp_phone_created
   ON auth_otp_challenges (phone_e164, purpose, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_auth_otp_ip_created
+  ON auth_otp_challenges (request_ip_hash, created_at DESC)
+  WHERE request_ip_hash IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_auth_otp_expiry
   ON auth_otp_challenges (expires_at)
@@ -65,6 +69,9 @@ CREATE TABLE IF NOT EXISTS auth_refresh_sessions (
 CREATE INDEX IF NOT EXISTS idx_refresh_sessions_user_active
   ON auth_refresh_sessions (user_id, expires_at DESC)
   WHERE revoked_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS idx_refresh_sessions_family
+  ON auth_refresh_sessions (family_id, issued_at ASC);
 
 CREATE TABLE IF NOT EXISTS planner_records (
   user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,

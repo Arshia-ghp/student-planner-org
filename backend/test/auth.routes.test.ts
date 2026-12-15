@@ -1,0 +1,300 @@
+import pg from 'pg'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { buildApp } from '../src/app.js'
+import { loadConfig } from '../src/config.js'
+import { verifyOtp } from '../src/auth/otp.js'
+import { verifyAccessToken } from '../src/auth/tokens.js'
+import type { FastifyInstance } from 'fastify'
+import type { OtpSmsMessage, SmsProvider } from '../src/auth/sms-provider.js'
+
+const { Pool } = pg
+const otpPepper = 'integration-test-otp-pepper-32-chars-minimum'
+const accessSecret = 'integration-test-access-secret-32-chars-minimum'
+const phone = ['09', '123456789'].join('')
+const deviceKey = 'device_test_key_1234567890'
+const deliveredCodes: string[] = []
+
+let pool: pg.Pool
+let app: FastifyInstance
+let shouldFailDelivery = false
+
+const smsProvider: SmsProvider = {
+  sendOtp: vi.fn(async (message: OtpSmsMessage) => {
+    if (shouldFailDelivery) throw new Error('test provider failure')
+    deliveredCodes.push(message.code)
+  })
+}
+
+function toPersianDigits(value: string): string {
+  const digits = '۰۱۲۳۴۵۶۷۸۹'
+  return value.replace(/[0-9]/g, digit => digits[Number(digit)])
+}
+
+async function createApp(): Promise<FastifyInstance> {
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    HOST: '127.0.0.1',
+    PORT: '8787',
+    DATABASE_URL: process.env.DATABASE_URL,
+    DATABASE_SSL: 'disable',
+    CORS_ORIGINS: 'http://localhost:5173,https://localhost',
+    TRUST_PROXY_CIDRS: '',
+    RATE_LIMIT_MAX: '500',
+    RATE_LIMIT_WINDOW_MS: '60000',
+    OTP_PEPPER: otpPepper,
+    ACCESS_TOKEN_SECRET: accessSecret,
+    SMS_PROVIDER: 'ghasedak',
+    SMS_API_KEY: 'test-provider-key',
+    SMS_TEMPLATE_NAME: 'navanoteLogin'
+  })
+
+  const instance = buildApp({
+    config,
+    pool,
+    auth: {
+      otpPepper,
+      accessTokenSecret: accessSecret,
+      smsProvider
+    }
+  })
+  await instance.ready()
+  return instance
+}
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) {
+    throw new Error('DATABASE_URL must be set to run PostgreSQL integration tests.')
+  }
+  pool = new Pool({ connectionString: process.env.DATABASE_URL })
+  await pool.query('SELECT 1')
+})
+
+beforeEach(async () => {
+  await pool.query(`
+    TRUNCATE TABLE
+      sync_operations,
+      sync_changes,
+      planner_records,
+      auth_refresh_sessions,
+      user_devices,
+      auth_otp_challenges,
+      app_users
+    RESTART IDENTITY CASCADE
+  `)
+  deliveredCodes.length = 0
+  shouldFailDelivery = false
+  vi.clearAllMocks()
+  app = await createApp()
+})
+
+afterEach(async () => {
+  await app.close()
+})
+
+afterAll(async () => {
+  await pool.end()
+})
+
+describe('OTP authentication routes', () => {
+  it('requests OTP, verifies a Persian-digit code, creates a device and rotates refresh tokens', async () => {
+    const requestResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+
+    expect(requestResponse.statusCode).toBe(200)
+    expect(requestResponse.json()).toMatchObject({
+      ok: true,
+      expiresInSeconds: 180,
+      resendAfterSeconds: 60
+    })
+    expect(deliveredCodes).toHaveLength(1)
+
+    const stored = await pool.query(
+      `SELECT code_hash, attempts, max_attempts
+       FROM auth_otp_challenges
+       WHERE phone_e164 = $1
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      ['+98' + phone.slice(1)]
+    )
+    expect(stored.rows).toHaveLength(1)
+    expect(verifyOtp(
+      deliveredCodes[0],
+      Buffer.from(stored.rows[0].code_hash).toString('hex'),
+      otpPepper
+    )).toBe(true)
+    expect(stored.rows[0].attempts).toBe(0)
+    expect(stored.rows[0].max_attempts).toBe(5)
+
+    const verifyResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: toPersianDigits(deliveredCodes[0]),
+        deviceKey,
+        platform: 'android',
+        displayName: 'Test phone'
+      }
+    })
+
+    expect(verifyResponse.statusCode).toBe(200)
+    const verified = verifyResponse.json()
+    expect(verified).toMatchObject({
+      ok: true,
+      tokenType: 'Bearer',
+      accessExpiresInSeconds: 900,
+      refreshExpiresInSeconds: 2592000,
+      user: { phone: '+98' + phone.slice(1) },
+      device: { platform: 'android', displayName: 'Test phone' }
+    })
+    const accessClaims = await verifyAccessToken(verified.accessToken, accessSecret)
+    expect(accessClaims.userId).toBe(verified.user.id)
+    expect(accessClaims.deviceId).toBe(verified.device.id)
+
+    const refreshResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(refreshResponse.statusCode).toBe(200)
+    const refreshed = refreshResponse.json()
+    expect(refreshed.refreshToken).not.toBe(verified.refreshToken)
+
+    const replayResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(replayResponse.statusCode).toBe(401)
+
+    const familyResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: refreshed.refreshToken }
+    })
+    expect(familyResponse.statusCode).toBe(401)
+  })
+
+  it('enforces phone cooldown and the maximum number of incorrect OTP attempts', async () => {
+    const requestResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    expect(requestResponse.statusCode).toBe(200)
+
+    const secondRequest = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    expect(secondRequest.statusCode).toBe(429)
+    expect(deliveredCodes).toHaveLength(1)
+
+    const wrongCode = deliveredCodes[0] === '000000' ? '111111' : '000000'
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/otp/verify',
+        payload: {
+          phone,
+          code: wrongCode,
+          deviceKey,
+          platform: 'web'
+        }
+      })
+      expect(response.statusCode).toBe(400)
+    }
+
+    const challenge = await pool.query(
+      `SELECT attempts, consumed_at
+       FROM auth_otp_challenges
+       WHERE phone_e164 = $1
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      ['+98' + phone.slice(1)]
+    )
+    expect(challenge.rows[0].attempts).toBe(5)
+    expect(challenge.rows[0].consumed_at).not.toBeNull()
+  })
+
+  it('invalidates an OTP challenge when the SMS provider fails', async () => {
+    shouldFailDelivery = true
+    const response = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    expect(response.statusCode).toBe(503)
+
+    const challenge = await pool.query(
+      `SELECT consumed_at
+       FROM auth_otp_challenges
+       WHERE phone_e164 = $1
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      ['+98' + phone.slice(1)]
+    )
+    expect(challenge.rows[0].consumed_at).not.toBeNull()
+  })
+
+  it('makes logout idempotent and prevents further refresh', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+
+    const verifiedResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'web'
+      }
+    })
+    expect(verifiedResponse.statusCode).toBe(200)
+    const verified = verifiedResponse.json()
+
+    const logout = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/logout',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(logout.statusCode).toBe(200)
+    expect(logout.json()).toEqual({ ok: true })
+
+    const refresh = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(refresh.statusCode).toBe(401)
+  })
+
+  it('rejects malformed phone and code inputs', async () => {
+    const badPhone = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone: 'not-a-phone' }
+    })
+    expect(badPhone.statusCode).toBe(400)
+
+    const badCode = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: '12 34',
+        deviceKey,
+        platform: 'web'
+      }
+    })
+    expect(badCode.statusCode).toBe(400)
+  })
+})

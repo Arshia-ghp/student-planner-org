@@ -1,24 +1,32 @@
-# NavaNote API — Backend foundation 0.1
+# NavaNote API — Backend foundation 0.2
 
-این پوشه سرویس مستقل API برای حساب کاربری و فضای ابری NavaNote است. این مرحله عمداً رابط کاربری و منطق ذخیره‌سازی محلی برنامه را تغییر نمی‌دهد.
+این پوشه سرویس مستقل API برای حساب کاربری و فضای ابری NavaNote است. رابط کاربری و ذخیره‌سازی محلی برنامه در این مرحله تغییر نمی‌کنند.
 
-## وضعیت این نسخه
+## وضعیت پیاده‌سازی
 
-- Fastify + TypeScript روی Node.js 22.
-- اتصال PostgreSQL از طریق متغیر محیطی؛ بدون وابستگی به ارائه‌دهنده میزبانی.
-- Health check زنده‌بودن و آماده‌بودن سرویس.
-- CORS با فهرست مبدأهای مجاز صریح؛ wildcard ممنوع.
-- Helmet، rate limiting، redaction فیلدهای حساس در لاگ و خاموش‌شدن امن.
+- Fastify + TypeScript روی Node.js 22 و PostgreSQL.
+- Health check، CORS محدود، Helmet، rate limiting، محدودیت body و خاموش‌شدن امن.
 - مهاجرت‌های SQL نسخه‌دار با advisory lock.
-- مدل پایه حساب، دستگاه، OTP، نشست، رکوردهای برنامه و تغییرات Sync.
-- هسته OTP: نرمال‌سازی شماره ایرانی/بین‌المللی، تولید تصادفی شش‌رقمی، HMAC با pepper و مقایسه constant-time.
-- قرارداد `SmsProvider` و دو adapter برای Ghasedak و Kavenegar.
-- تست‌های ارائه‌دهندگان با Fetch mock؛ هیچ پیامک واقعی از CI ارسال نمی‌شود.
-- endpointهای ورود و Sync هنوز فعال نشده‌اند؛ کلید API، حساب سرویس‌دهنده و قالب واقعی هم در Git قرار ندارند.
+- مدل حساب، دستگاه، OTP، نشست‌های Refresh و جداول پایه Sync.
+- OTP شش‌رقمی با HMAC و pepper؛ کد خام در DB ذخیره نمی‌شود.
+- محدودیت پایدار OTP روی PostgreSQL: فاصله ارسال ۶۰ ثانیه، حداکثر ۵ درخواست در ساعت برای هر شماره، محدودیت IP و ۵ تلاش تأیید.
+- endpoint درخواست OTP و تأیید OTP، ایجاد حساب/دستگاه، صدور Access JWT کوتاه‌عمر و Refresh Token تصادفی.
+- چرخش Refresh Token، تشخیص استفاده مجدد توکن قدیمی و ابطال family، خروج و ابطال نشست.
+- adapter قاصدک و کاوه‌نگار؛ درخواست‌ها فقط در تست mock می‌شوند. پیامک واقعی هنوز ارسال نشده است.
+
+## Endpointها
+
+- `POST /v1/auth/otp/request` — بدنه `{ "phone": "09..." }`; کد به شماره ارسال می‌شود. کد هرگز در پاسخ API یا log برنمی‌گردد.
+- `POST /v1/auth/otp/verify` — بدنه شامل `phone`، `code`، `deviceKey`، `platform` و displayName اختیاری. تأیید موفق حساب/دستگاه را ایجاد یا بازیابی و توکن‌ها را برمی‌گرداند.
+- `POST /v1/auth/refresh` — Refresh Token قبلی را با توکن جدید جایگزین می‌کند.
+- `POST /v1/auth/logout` — نشست متناظر با Refresh Token را باطل می‌کند.
+- `GET /health/live` و `GET /health/ready` — بررسی وضعیت سرویس و DB.
+
+Access Token پانزده دقیقه اعتبار دارد. Refresh Token سی روز عمر دارد و با هر بار refresh چرخش می‌کند. استفاده مجدد از توکن چرخش‌یافته باعث ابطال خانواده نشست می‌شود. حداکثر عمر مطلق family در مرحله بعد تکمیل می‌شود.
 
 ## اجرای محلی در Windows
 
-از PowerShell:
+پیش‌نیازها: Node.js 22 و Docker Desktop.
 
 ```powershell
 cd backend
@@ -29,84 +37,55 @@ npm run db:migrate
 npm run dev
 ```
 
-سرویس روی `http://localhost:8787` اجرا می‌شود.
-
-- `GET /health/live`: زنده‌بودن پردازه.
-- `GET /health/ready`: اتصال واقعی PostgreSQL؛ بدون دیتابیس باید 503 برگرداند.
-
-برای آزمون و ساخت:
+برای فعال‌کردن endpointهای OTP در محیط توسعه، secretهای مجزا و کلید/قالب پیامک را در فایل محلی `.env` تنظیم کن. هیچ مقدار واقعی را در Git یا چت قرار نده. پیامک فقط وقتی ارسال می‌شود که endpoint درخواست OTP فراخوانی شود.
 
 ```powershell
 npm run typecheck
-npm test
 npm run build
+npm test
 ```
 
-توقف دیتابیس:
+CI ابتدا migration را روی PostgreSQL 16 اجرا می‌کند و سپس تست‌های unit و integration را اجرا می‌کند.
+
+توقف DB:
 
 ```powershell
 docker compose down
 ```
 
-حذف volume دیتابیس محلی فقط با `docker compose down -v` انجام می‌شود و داده‌های محیط توسعه را پاک می‌کند.
+حذف volume با `docker compose down -v` داده‌های دیتابیس محلی را پاک می‌کند.
 
-## متغیرهای محیطی و امنیت
+## متغیرهای محیطی
 
-فایل `.env.example` فقط نمونه مقادیر محلی دارد. رمز دیتابیس واقعی، API Key پیامک، OTP pepper و کلیدهای نشست نباید وارد Git، فرانت‌اند یا چت شوند؛ فقط در Secret Manager میزبان قرار می‌گیرند.
+- `DATABASE_URL` و `DATABASE_SSL`
+- `CORS_ORIGINS`: allowlist دقیق originها؛ wildcard ممنوع.
+- `TRUST_PROXY_CIDRS`: فقط IP/CIDR پراکسی مورداعتماد، بعد از مشخص‌شدن میزبان.
+- `OTP_PEPPER`: حداقل ۳۲ کاراکتر تصادفی.
+- `ACCESS_TOKEN_SECRET`: مستقل از OTP pepper و حداقل ۳۲ کاراکتر تصادفی.
+- `SMS_PROVIDER`: `ghasedak` یا `kavenegar`.
+- `SMS_API_KEY` و `SMS_TEMPLATE_NAME`.
 
-در محیط تولید:
-- `NODE_ENV=production`
-- `DATABASE_URL` الزامی است.
-- `DATABASE_SSL=require` فقط در صورت اعتبارسنجی درست گواهی TLS.
-- `CORS_ORIGINS` دقیقاً شامل originهای واقعی وب‌اپ و Android WebView باشد.
-- `trustProxy` تا زمان مشخص‌شدن توپولوژی پراکسی عمداً غیرفعال است.
-- URL درخواست Kavenegar حاوی API Key در مسیر است؛ این URL و خطای خام درخواست نباید log شوند.
+در production همه تنظیمات احراز هویت و DATABASE_URL اجباری‌اند. کلیدها فقط در Secret Manager میزبان نگهداری می‌شوند.
 
-## مدل داده
+## تصمیم‌های امنیتی
 
-- `app_users`: حساب مستقل با شماره E.164 یکتا.
-- `user_devices`: دستگاه‌های مجاز هر حساب.
-- `auth_otp_challenges`: فقط hash رمز یک‌بارمصرف، شمارنده تلاش و زمان انقضا؛ کد خام ذخیره نمی‌شود.
-- `auth_refresh_sessions`: hash نشست‌های تمدیدپذیر و امکان ابطال/چرخش.
-- `planner_records`: آخرین نسخه هر task/class/deadline برای هر کاربر.
-- `sync_changes`: لاگ تغییرات با cursor افزایشی.
-- `sync_operations`: کلید idempotency برای جلوگیری از اعمال تکراری درخواست.
+- مالکیت داده در endpointهای آینده از session معتبر خوانده می‌شود، نه از user_id کلاینت.
+- OTP و Refresh Token فقط به‌صورت hash در DB ذخیره می‌شوند.
+- ارسال OTP، cooldown و سقف درخواست با advisory transaction lock در PostgreSQL هم‌زمانی را کنترل می‌کنند.
+- درخواست پیامک بعد از commit شدن challenge انجام می‌شود؛ اگر provider شکست بخورد، challenge باطل می‌شود.
+- Refresh Token فقط یک بار قابل چرخش است؛ استفاده مجدد از توکن قدیمی کل family را باطل می‌کند.
+- دسترسی Sync هنوز پیاده‌سازی نشده؛ JWT به‌تنهایی برای مجوزدهی endpointهای Sync کافی فرض نمی‌شود. هر route محافظت‌شده باید session و device فعال را نیز بررسی کند.
+- Trust proxy به‌صورت پیش‌فرض خاموش است؛ فقط پراکسی‌های مشخص‌شده در `TRUST_PROXY_CIDRS` مورد اعتماد قرار می‌گیرند.
+- Google Apps Script و Sync فعلی حذف نمی‌شود تا انتقال و تطبیق کامل داده‌ها تأیید شود.
 
-endpointهای بعدی باید مالکیت را از session معتبر استخراج کنند؛ هرگز `user_id` ارسالی کلاینت مبنای مجوزدهی نیست.
+## SMS
 
-## تصمیم‌های محصول و میزبانی
+مستندات تطبیق API و محدودیت‌ها در `SMS-PROVIDER-RESEARCH-FA.md` قرار دارد. قاصدک گزینه آزمایشی اول و کاوه‌نگار جایگزین است؛ هنوز هیچ حساب یا API Key فعال نشده است.
 
-1. GitHub Pages میزبان رابط وب می‌ماند؛ API روی دامنه جداگانه مستقر می‌شود.
-2. حالت مهمان و ذخیره‌سازی محلی حفظ می‌شود؛ حساب برای Sync چنددستگاهی و قابلیت‌های وابسته اختیاری است.
-3. ورود OTP موبایل مسیر اصلی بازار ایران است؛ adapter پیامک قابل تعویض می‌ماند.
-4. Google Apps Script تا پایان انتقال و تطبیق داده‌ها حذف نمی‌شود.
-5. در این مرحله هیچ سرویس پولی یا دامنه جدیدی فعال نشده است.
+## مراحل بعد
 
-## ارائه‌دهندگان پیامک بررسی‌شده
-
-### Ghasedak
-- endpoint: `SendOtpWithParams`
-- هدر API Key: `ApiKey`
-- گیرنده به شکل آرایه آبجکت‌های `mobile` و `clientReferenceId`؛ قالب و `param1` تا `param10` در body.
-- adapter فعلی E.164 ایران را به قالب محلی `09...` تبدیل می‌کند و شماره غیرایرانی را رد می‌کند.
-- پاسخ موفق نمونه `IsSuccess: true` و `StatusCode: 200` دارد.
-
-### Kavenegar
-- endpoint: `/verify/lookup.json`
-- درخواست طبق نمونه رسمی با پارامترهای query ارسال می‌شود.
-- برای شماره E.164، receptor به پیشوند `00` تبدیل می‌شود.
-- Verify Lookup نیازمند فعال‌بودن سرویس پیشرفته و قالب تأییدشده است.
-- نام قالب باید انگلیسی و بدون فاصله یا underscore باشد.
-- API Key در path است؛ URL و خطای خام نباید ثبت شوند.
-
-**تصمیم فعلی:** Ghasedak گزینه اول آزمون میدانی و Kavenegar جایگزین است؛ هنوز هیچ‌کدام فعال یا خریداری نشده‌اند. هزینه واقعی و کیفیت تحویل باید با سیم‌کارت‌های همراه اول، ایرانسل و رایتل سنجیده شود.
-
-جزئیات تطبیق APIها در `SMS-PROVIDER-RESEARCH-FA.md` قرار دارد.
-
-## مرحله بعد
-
-1. تکمیل endpointهای OTP با rate limit پایدار مبتنی بر دیتابیس، قفل/انقضا و ارسال امن.
-2. session rotation، ورود/خروج و مدیریت دستگاه‌ها.
-3. Sync افزایشی با cursor، tombstone و idempotency.
-4. انتخاب میزبان پس از آزمون دسترسی شبکه ایران و restore نسخه پشتیبان.
-5. انتقال آزمایشی داده‌ها از Google Sheets و تطبیق شمارش/محتوا پیش از حذف روش قدیمی.
+1. تست واقعی تحویل پیامک پس از انتخاب درگاه و تأیید قالب.
+2. access-token guard و مدیریت نشست/دستگاه‌ها.
+3. Sync افزایشی با cursor، idempotency و tombstone.
+4. بکاپ/restore سمت سرور، انتخاب میزبان و آزمون شبکه داخل ایران.
+5. انتقال داده از Google Sheets و تطبیق قبل از خاموش‌کردن روش فعلی.

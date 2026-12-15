@@ -10,6 +10,7 @@ const testConfig: AppConfig = {
   port: 8787,
   databaseSsl: false,
   corsOrigins: ['https://localhost', 'http://localhost:5173'],
+  trustProxy: [],
   rateLimitMax: 120,
   rateLimitWindowMs: 60000
 }
