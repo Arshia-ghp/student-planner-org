@@ -1,0 +1,547 @@
+import { createHmac, randomUUID } from 'node:crypto'
+import type { FastifyInstance, FastifyReply } from 'fastify'
+import type { Pool } from 'pg'
+import { z } from 'zod'
+import { normalizeDigits, normalizePhoneToE164 } from './phone.js'
+import {
+  generateOtp,
+  hashOtp,
+  OTP_LENGTH,
+  OTP_MAX_ATTEMPTS,
+  OTP_MAX_REQUESTS_PER_HOUR,
+  OTP_RESEND_SECONDS,
+  OTP_TTL_SECONDS,
+  verifyOtp
+} from './otp.js'
+import type { SmsProvider } from './sms-provider.js'
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_TTL_SECONDS,
+  generateRefreshToken,
+  hashRefreshToken,
+  isRefreshTokenFormatValid,
+  issueAccessToken
+} from './tokens.js'
+
+const requestOtpSchema = z.object({
+  phone: z.string().trim().min(1).max(32)
+})
+
+const verifyOtpSchema = z.object({
+  phone: z.string().trim().min(1).max(32),
+  code: z.string().trim().min(1).max(12),
+  deviceKey: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),
+  platform: z.enum(['web', 'android']),
+  displayName: z.string().trim().max(80).optional()
+})
+
+const refreshSchema = z.object({
+  refreshToken: z.string().min(40).max(64)
+})
+
+type AuthRouteOptions = {
+  otpPepper: string
+  accessTokenSecret: string
+  smsProvider: SmsProvider
+}
+
+type OtpChallengeRow = {
+  id: string
+  code_hash: Buffer
+  attempts: number
+  max_attempts: number
+  expires_at: Date
+  consumed_at: Date | null
+}
+
+type UserRow = {
+  id: string
+  phone_e164: string
+  status: 'active' | 'locked' | 'deleted'
+}
+
+type DeviceRow = {
+  id: string
+  display_name: string | null
+  platform: 'web' | 'android'
+}
+
+function hashRequestIp(ip: string, pepper: string): Buffer {
+  return createHmac('sha256', pepper)
+    .update(`navanote:auth-ip:v1:${ip}`, 'utf8')
+    .digest()
+}
+
+function invalidBody(reply: FastifyReply) {
+  return reply.code(400).send({ ok: false, error: 'invalid_request' })
+}
+
+function invalidOtp(reply: FastifyReply) {
+  return reply.code(400).send({ ok: false, error: 'invalid_or_expired_code' })
+}
+
+function invalidRefresh(reply: FastifyReply) {
+  return reply.code(401).send({ ok: false, error: 'invalid_session' })
+}
+
+export function registerAuthRoutes(
+  app: FastifyInstance,
+  pool: Pool,
+  options: AuthRouteOptions
+): void {
+  if (options.otpPepper.length < 32 || options.accessTokenSecret.length < 32) {
+    throw new Error('Authentication secrets must contain at least 32 characters.')
+  }
+
+  app.post('/v1/auth/otp/request', async (request, reply) => {
+    const parsed = requestOtpSchema.safeParse(request.body)
+    if (!parsed.success) return invalidBody(reply)
+
+    let phone: string
+    try {
+      phone = normalizePhoneToE164(parsed.data.phone)
+    } catch {
+      return invalidBody(reply)
+    }
+
+    const ipHash = hashRequestIp(request.ip, options.otpPepper)
+    const client = await pool.connect()
+    let challengeId: string | undefined
+    let code: string | undefined
+    let retryAfterSeconds: number | undefined
+    let rateLimited = false
+
+    try {
+      await client.query('BEGIN')
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, $2))',
+        [`otp:phone:${phone}`, 842019317]
+      )
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, $2))',
+        [`otp:ip:${ipHash.toString('hex')}`, 842019318]
+      )
+
+      const counts = await client.query<{
+        phone_count: string
+        ip_count: string
+      }>(
+        `SELECT
+           COUNT(*) FILTER (WHERE phone_e164 = $1)::text AS phone_count,
+           COUNT(*) FILTER (WHERE request_ip_hash = $2)::text AS ip_count
+         FROM auth_otp_challenges
+         WHERE purpose = 'signup_login'
+           AND created_at >= NOW() - INTERVAL '1 hour'
+           AND (phone_e164 = $1 OR request_ip_hash = $2)`,
+        [phone, ipHash]
+      )
+
+      const phoneCount = Number(counts.rows[0]?.phone_count ?? 0)
+      const ipCount = Number(counts.rows[0]?.ip_count ?? 0)
+
+      const latest = await client.query<{ retry_after: number | null }>(
+        `SELECT GREATEST(
+           0,
+           CEIL(EXTRACT(EPOCH FROM (resend_after - NOW())))
+         )::int AS retry_after
+         FROM auth_otp_challenges
+         WHERE phone_e164 = $1 AND purpose = 'signup_login'
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [phone]
+      )
+
+      const cooldown = Number(latest.rows[0]?.retry_after ?? 0)
+      if (phoneCount >= OTP_MAX_REQUESTS_PER_HOUR || ipCount >= 30) {
+        rateLimited = true
+        retryAfterSeconds = 3600
+      } else if (cooldown > 0) {
+        rateLimited = true
+        retryAfterSeconds = cooldown
+      }
+
+      if (rateLimited) {
+        await client.query('COMMIT')
+      } else {
+        code = generateOtp()
+        const codeHash = Buffer.from(hashOtp(code, options.otpPepper), 'hex')
+
+        await client.query(
+          `UPDATE auth_otp_challenges
+           SET consumed_at = NOW()
+           WHERE phone_e164 = $1
+             AND purpose = 'signup_login'
+             AND consumed_at IS NULL`,
+          [phone]
+        )
+
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO auth_otp_challenges (
+             phone_e164, purpose, code_hash, attempts, max_attempts,
+             resend_after, expires_at, request_ip_hash
+           )
+           VALUES (
+             $1, 'signup_login', $2, 0, $3,
+             NOW() + ($4 * INTERVAL '1 second'),
+             NOW() + ($5 * INTERVAL '1 second'),
+             $6
+           )
+           RETURNING id`,
+          [
+            phone,
+            codeHash,
+            OTP_MAX_ATTEMPTS,
+            OTP_RESEND_SECONDS,
+            OTP_TTL_SECONDS,
+            ipHash
+          ]
+        )
+        challengeId = inserted.rows[0]?.id
+        await client.query('COMMIT')
+      }
+    } catch {
+      await client.query('ROLLBACK').catch(() => undefined)
+      request.log.error('OTP request transaction failed.')
+      return reply.code(503).send({ ok: false, error: 'service_unavailable' })
+    } finally {
+      client.release()
+    }
+
+    if (rateLimited) {
+      reply.header('Retry-After', String(retryAfterSeconds ?? OTP_RESEND_SECONDS))
+      return reply.code(429).send({
+        ok: false,
+        error: 'otp_rate_limited',
+        retryAfterSeconds
+      })
+    }
+
+    if (!challengeId || !code) {
+      return reply.code(503).send({ ok: false, error: 'service_unavailable' })
+    }
+
+    try {
+      await options.smsProvider.sendOtp({
+        to: phone,
+        code,
+        expiresInSeconds: OTP_TTL_SECONDS
+      })
+    } catch {
+      await pool.query(
+        'UPDATE auth_otp_challenges SET consumed_at = NOW() WHERE id = $1',
+        [challengeId]
+      ).catch(() => {
+        request.log.error('Failed to invalidate an undelivered OTP challenge.')
+      })
+      return reply.code(503).send({ ok: false, error: 'otp_delivery_failed' })
+    }
+
+    return reply.code(200).send({
+      ok: true,
+      expiresInSeconds: OTP_TTL_SECONDS,
+      resendAfterSeconds: OTP_RESEND_SECONDS
+    })
+  })
+
+  app.post('/v1/auth/otp/verify', async (request, reply) => {
+    const parsed = verifyOtpSchema.safeParse(request.body)
+    if (!parsed.success) return invalidBody(reply)
+
+    let phone: string
+    let code: string
+    try {
+      phone = normalizePhoneToE164(parsed.data.phone)
+      code = normalizeDigits(parsed.data.code)
+    } catch {
+      return invalidBody(reply)
+    }
+
+    if (!new RegExp(`^\\d{${OTP_LENGTH}}$`).test(code)) {
+      return invalidOtp(reply)
+    }
+
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      await client.query(
+        'SELECT pg_advisory_xact_lock(hashtextextended($1, $2))',
+        [`otp:phone:${phone}`, 842019317]
+      )
+
+      const challengeResult = await client.query<OtpChallengeRow>(
+        `SELECT id, code_hash, attempts, max_attempts, expires_at, consumed_at
+         FROM auth_otp_challenges
+         WHERE phone_e164 = $1 AND purpose = 'signup_login'
+         ORDER BY created_at DESC
+         LIMIT 1
+         FOR UPDATE`,
+        [phone]
+      )
+      const challenge = challengeResult.rows[0]
+
+      if (
+        !challenge ||
+        challenge.consumed_at ||
+        new Date(challenge.expires_at).getTime() <= Date.now() ||
+        challenge.attempts >= challenge.max_attempts
+      ) {
+        if (challenge && !challenge.consumed_at) {
+          await client.query(
+            'UPDATE auth_otp_challenges SET consumed_at = NOW() WHERE id = $1',
+            [challenge.id]
+          )
+        }
+        await client.query('COMMIT')
+        return invalidOtp(reply)
+      }
+
+      const expectedHash = Buffer.from(challenge.code_hash).toString('hex')
+      if (!verifyOtp(code, expectedHash, options.otpPepper)) {
+        await client.query(
+          `UPDATE auth_otp_challenges
+           SET attempts = attempts + 1,
+               consumed_at = CASE
+                 WHEN attempts + 1 >= max_attempts THEN NOW()
+                 ELSE consumed_at
+               END
+           WHERE id = $1`,
+          [challenge.id]
+        )
+        await client.query('COMMIT')
+        return invalidOtp(reply)
+      }
+
+      await client.query(
+        'UPDATE auth_otp_challenges SET consumed_at = NOW() WHERE id = $1',
+        [challenge.id]
+      )
+
+      const userResult = await client.query<UserRow>(
+        `INSERT INTO app_users (phone_e164)
+         VALUES ($1)
+         ON CONFLICT (phone_e164)
+         DO UPDATE SET updated_at = NOW()
+         RETURNING id, phone_e164, status`,
+        [phone]
+      )
+      const user = userResult.rows[0]
+      if (!user || user.status !== 'active') {
+        await client.query('COMMIT')
+        return reply.code(403).send({ ok: false, error: 'account_unavailable' })
+      }
+
+      const deviceResult = await client.query<DeviceRow>(
+        `INSERT INTO user_devices (
+           user_id, device_key, display_name, platform
+         )
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id, device_key)
+         DO UPDATE SET
+           display_name = COALESCE(EXCLUDED.display_name, user_devices.display_name),
+           platform = EXCLUDED.platform,
+           last_seen_at = NOW(),
+           revoked_at = NULL
+         RETURNING id, display_name, platform`,
+        [
+          user.id,
+          parsed.data.deviceKey,
+          parsed.data.displayName ?? null,
+          parsed.data.platform
+        ]
+      )
+      const device = deviceResult.rows[0]
+      if (!device) throw new Error('Device creation failed.')
+
+      const sessionId = randomUUID()
+      const familyId = randomUUID()
+      const refreshToken = generateRefreshToken()
+      const accessToken = await issueAccessToken({
+        userId: user.id,
+        deviceId: device.id,
+        sessionId
+      }, options.accessTokenSecret)
+
+      await client.query(
+        `INSERT INTO auth_refresh_sessions (
+           id, user_id, device_id, token_hash, family_id, expires_at
+         )
+         VALUES ($1, $2, $3, $4, $5, NOW() + ($6 * INTERVAL '1 second'))`,
+        [
+          sessionId,
+          user.id,
+          device.id,
+          hashRefreshToken(refreshToken),
+          familyId,
+          REFRESH_TOKEN_TTL_SECONDS
+        ]
+      )
+
+      await client.query('COMMIT')
+
+      return reply.code(200).send({
+        ok: true,
+        tokenType: 'Bearer',
+        accessToken,
+        refreshToken,
+        accessExpiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
+        refreshExpiresInSeconds: REFRESH_TOKEN_TTL_SECONDS,
+        user: {
+          id: user.id,
+          phone: user.phone_e164
+        },
+        device: {
+          id: device.id,
+          displayName: device.display_name,
+          platform: device.platform
+        }
+      })
+    } catch {
+      await client.query('ROLLBACK').catch(() => undefined)
+      request.log.error('OTP verification transaction failed.')
+      return reply.code(503).send({ ok: false, error: 'service_unavailable' })
+    } finally {
+      client.release()
+    }
+  })
+
+  app.post('/v1/auth/refresh', async (request, reply) => {
+    const parsed = refreshSchema.safeParse(request.body)
+    if (
+      !parsed.success ||
+      !isRefreshTokenFormatValid(parsed.data.refreshToken)
+    ) {
+      return invalidRefresh(reply)
+    }
+
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const sessionResult = await client.query<{
+        id: string
+        user_id: string
+        device_id: string
+        family_id: string
+        expires_at: Date
+        revoked_at: Date | null
+        user_status: string
+        device_revoked_at: Date | null
+      }>(
+        `SELECT
+           s.id, s.user_id, s.device_id, s.family_id, s.expires_at,
+           s.revoked_at, u.status AS user_status, d.revoked_at AS device_revoked_at
+         FROM auth_refresh_sessions s
+         JOIN app_users u ON u.id = s.user_id
+         JOIN user_devices d ON d.id = s.device_id
+         WHERE s.token_hash = $1
+         FOR UPDATE OF s`,
+        [hashRefreshToken(parsed.data.refreshToken)]
+      )
+      const session = sessionResult.rows[0]
+
+      if (!session) {
+        await client.query('COMMIT')
+        return invalidRefresh(reply)
+      }
+
+      if (session.revoked_at) {
+        await client.query(
+          `UPDATE auth_refresh_sessions
+           SET revoked_at = COALESCE(revoked_at, NOW()),
+               revoke_reason = COALESCE(revoke_reason, 'refresh_token_reuse')
+           WHERE family_id = $1`,
+          [session.family_id]
+        )
+        await client.query('COMMIT')
+        return invalidRefresh(reply)
+      }
+
+      if (
+        new Date(session.expires_at).getTime() <= Date.now() ||
+        session.user_status !== 'active' ||
+        session.device_revoked_at
+      ) {
+        await client.query(
+          `UPDATE auth_refresh_sessions
+           SET revoked_at = NOW(), revoke_reason = 'session_invalid'
+           WHERE family_id = $1 AND revoked_at IS NULL`,
+          [session.family_id]
+        )
+        await client.query('COMMIT')
+        return invalidRefresh(reply)
+      }
+
+      const nextSessionId = randomUUID()
+      const nextRefreshToken = generateRefreshToken()
+      const accessToken = await issueAccessToken({
+        userId: session.user_id,
+        deviceId: session.device_id,
+        sessionId: nextSessionId
+      }, options.accessTokenSecret)
+
+      await client.query(
+        `UPDATE auth_refresh_sessions
+         SET revoked_at = NOW(),
+             revoke_reason = 'rotated',
+             replaced_by_session_id = $2,
+             last_used_at = NOW()
+         WHERE id = $1`,
+        [session.id, nextSessionId]
+      )
+
+      await client.query(
+        `INSERT INTO auth_refresh_sessions (
+           id, user_id, device_id, token_hash, family_id, expires_at
+         )
+         VALUES ($1, $2, $3, $4, $5, NOW() + ($6 * INTERVAL '1 second'))`,
+        [
+          nextSessionId,
+          session.user_id,
+          session.device_id,
+          hashRefreshToken(nextRefreshToken),
+          session.family_id,
+          REFRESH_TOKEN_TTL_SECONDS
+        ]
+      )
+
+      await client.query(
+        'UPDATE user_devices SET last_seen_at = NOW() WHERE id = $1',
+        [session.device_id]
+      )
+      await client.query('COMMIT')
+
+      return reply.code(200).send({
+        ok: true,
+        tokenType: 'Bearer',
+        accessToken,
+        refreshToken: nextRefreshToken,
+        accessExpiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
+        refreshExpiresInSeconds: REFRESH_TOKEN_TTL_SECONDS
+      })
+    } catch {
+      await client.query('ROLLBACK').catch(() => undefined)
+      request.log.error('Refresh token transaction failed.')
+      return reply.code(503).send({ ok: false, error: 'service_unavailable' })
+    } finally {
+      client.release()
+    }
+  })
+
+  app.post('/v1/auth/logout', async (request, reply) => {
+    const parsed = refreshSchema.safeParse(request.body)
+    if (
+      !parsed.success ||
+      !isRefreshTokenFormatValid(parsed.data.refreshToken)
+    ) {
+      return invalidRefresh(reply)
+    }
+
+    await pool.query(
+      `UPDATE auth_refresh_sessions
+       SET revoked_at = NOW(), revoke_reason = 'logout'
+       WHERE token_hash = $1 AND revoked_at IS NULL`,
+      [hashRefreshToken(parsed.data.refreshToken)]
+    )
+
+    return reply.code(200).send({ ok: true })
+  })
+}

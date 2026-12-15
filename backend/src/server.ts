@@ -1,9 +1,21 @@
 import 'dotenv/config'
 import { buildApp } from './app.js'
+import { createSmsProvider } from './auth/provider-factory.js'
 import { loadConfig } from './config.js'
 
 const config = loadConfig()
-const app = buildApp({ config })
+const smsProvider = createSmsProvider(config)
+const auth = (
+  config.otpPepper &&
+  config.accessTokenSecret &&
+  smsProvider
+) ? {
+  otpPepper: config.otpPepper,
+  accessTokenSecret: config.accessTokenSecret,
+  smsProvider
+} : undefined
+
+const app = buildApp({ config, auth })
 
 try {
   await app.listen({ host: config.host, port: config.port })

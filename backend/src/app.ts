@@ -5,18 +5,31 @@ import rateLimit from '@fastify/rate-limit'
 import type pg from 'pg'
 import { loadConfig, type AppConfig } from './config.js'
 import { createPool } from './db.js'
+import { registerAuthRoutes } from './auth/routes.js'
+import type { SmsProvider } from './auth/sms-provider.js'
 
 const API_VERSION = '0.1.0'
+
+type AuthOptions = {
+  otpPepper: string
+  accessTokenSecret: string
+  smsProvider: SmsProvider
+}
 
 type BuildAppOptions = {
   config?: AppConfig
   pool?: pg.Pool
+  auth?: AuthOptions
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const config = options.config ?? loadConfig()
   const pool = options.pool ?? createPool(config)
   const ownsPool = Boolean(pool && !options.pool)
+
+  if (options.auth && !pool) {
+    throw new Error('A PostgreSQL connection is required to enable authentication.')
+  }
 
   const app = Fastify({
     logger: {
@@ -33,7 +46,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         censor: '[REDACTED]'
       }
     },
-    trustProxy: false,
+    trustProxy: config.trustProxy.length > 0 ? config.trustProxy : false,
     bodyLimit: 256 * 1024,
     requestTimeout: 15000
   })
@@ -95,6 +108,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       })
     }
   })
+
+  if (options.auth && pool) {
+    registerAuthRoutes(app, pool, options.auth)
+  }
 
   app.addHook('onClose', async () => {
     if (ownsPool && pool) await pool.end()
