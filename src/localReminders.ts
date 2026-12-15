@@ -108,7 +108,7 @@ export async function inspectLocalReminderStatus(): Promise<LocalReminderStatus>
     const exact = exactPermission.exact_alarm === 'granted'
     const pending = await LocalNotifications.getPending()
     const pendingCount = pending.notifications.filter(item => item.extra?.source === REMINDER_SOURCE).length
-    const quietChannel = Boolean(taskChannel && taskChannel.importance < 3)
+    const quietChannel = Boolean(taskChannel && typeof taskChannel.importance === 'number' && taskChannel.importance < 3)
     const baseMessage = exact
       ? `اعلان‌ها فعال‌اند و ${pendingCount} یادآوری در صف گوشی قرار دارد؛ زمان‌بندی دقیق مجاز است.`
       : `اعلان‌ها فعال‌اند و ${pendingCount} یادآوری در صف گوشی قرار دارد؛ دسترسی آلارم دقیق فعال نیست و ممکن است Android اعلان‌ها را با تأخیر نمایش دهد.`
@@ -317,7 +317,7 @@ export async function scheduleTestLocalNotification(): Promise<string> {
   if (!pending.notifications.some(item => item.id === id)) {
     throw new Error('اعلان آزمایشی در صف معلق Android پیدا نشد؛ وضعیت مجوز و کانال اعلان را بررسی کن.')
   }
-  const channelQuiet = Boolean(taskChannel && taskChannel.importance < 3)
+  const channelQuiet = Boolean(taskChannel && typeof taskChannel.importance === 'number' && taskChannel.importance < 3)
   return channelQuiet
     ? 'اعلان آزمایشی در صف Android ثبت شد؛ اما اهمیت کانال پایین است و ممکن است بی‌صدا یا بدون نمایش برجسته برسد. اهمیت کانال را در تنظیمات Android روی پیش‌فرض یا بالا قرار بده.'
     : 'اعلان آزمایشی در صف Android ثبت شد و باید حدود ۱۰ ثانیه دیگر نمایش داده شود. این مرحله ثبت‌شدن را تأیید می‌کند؛ تحویل نهایی را روی گوشی بررسی کن.'
