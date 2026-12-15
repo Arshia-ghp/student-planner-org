@@ -7,6 +7,9 @@ Thumbs.db
 .env.*
 !.env.example
 android/
+*.jks
+*.keystore
+*.p12
 
 # Personal planner exports/backups must never be committed to the public repository.
 /planner-backup.json
