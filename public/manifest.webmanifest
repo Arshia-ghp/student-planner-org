@@ -7,8 +7,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#F1EFEA",
+  "theme_color": "#F1EFEA",
   "icons": [
     {
       "src": "./planner-logo.png?v=7",

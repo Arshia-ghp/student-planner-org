@@ -502,3 +502,51 @@ body,button,input,select,textarea{font-family:Vazirmatn,"IRANSansX","Segoe UI",T
  .custom-theme-actions button{flex:1 1 150px}
  .update-description{font-size:11px}
 }
+
+
+/* NavaNote 1.3.3 — softer, low-glare light appearance. */
+.app-shell[data-color-mode="light"]{
+  --page:#eeece7;
+  --surface:#f8f7f3;
+  --surface-muted:#efeee9;
+  --text:#30343b;
+  --text-strong:#292e35;
+  --muted:#777d86;
+  --border:#e2e0d9;
+}
+.app-shell[data-color-mode="light"] .main-area,
+.app-shell[data-color-mode="light"]{background:var(--page)}
+.app-shell[data-color-mode="light"] .topbar,
+.app-shell[data-color-mode="light"] .panel,
+.app-shell[data-color-mode="light"] .stat-card,
+.app-shell[data-color-mode="light"] .day-column,
+.app-shell[data-color-mode="light"] .modal,
+.app-shell[data-color-mode="light"] .field,
+.app-shell[data-color-mode="light"] .priority-choice,
+.app-shell[data-color-mode="light"] .kind-options button,
+.app-shell[data-color-mode="light"] .icon-btn,
+.app-shell[data-color-mode="light"] .mini-day,
+.app-shell[data-color-mode="light"] .custom-theme-panel,
+.app-shell[data-color-mode="light"] .custom-color-field,
+.app-shell[data-color-mode="light"] .mode-option,
+.app-shell[data-color-mode="light"] .palette-option{
+  background-color:var(--surface);
+  border-color:var(--border);
+}
+.app-shell[data-color-mode="light"] .topbar{background:color-mix(in srgb,var(--surface) 94%,var(--page));}
+.app-shell[data-color-mode="light"] .stat-card,
+.app-shell[data-color-mode="light"] .panel,
+.app-shell[data-color-mode="light"] .day-column{
+  box-shadow:0 3px 14px #4b463b0a;
+}
+.app-shell[data-color-mode="light"] .mini-day,
+.app-shell[data-color-mode="light"] .week-grid .day-column{background:var(--surface-muted)}
+.app-shell[data-color-mode="light"] .task-row,
+.app-shell[data-color-mode="light"] .deadline-row,
+.app-shell[data-color-mode="light"] .deadline-table-row,
+.app-shell[data-color-mode="light"] .backup-card{border-color:var(--border)}
+.app-shell[data-color-mode="light"] .field:focus{background:#fbfaf7}
+.app-shell[data-color-mode="light"] .class-card{background:color-mix(in srgb,var(--event-color) 9%,var(--surface));}
+.app-shell[data-color-mode="light"] .deadline-banner{background:color-mix(in srgb,var(--accent-soft) 58%,var(--surface));}
+.app-shell[data-color-mode="light"] .btn-secondary{background:var(--surface-muted);border-color:var(--border);}
+.app-shell[data-color-mode="light"] .welcome-art{box-shadow:0 10px 26px #17171716}

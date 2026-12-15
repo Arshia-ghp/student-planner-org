@@ -1,4 +1,4 @@
-const CACHE = 'navanote-v1-3-2';
+const CACHE = 'navanote-v1-3-3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './planner-logo.png'];
 
 self.addEventListener('install', event => {

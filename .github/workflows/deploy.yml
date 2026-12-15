@@ -1,5 +1,5 @@
 
-name: Deploy روال
+name: Deploy NavaNote
 
 on:
   push:

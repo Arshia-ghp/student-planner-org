@@ -1,4 +1,4 @@
-name: Build روال Android APK
+name: Build NavaNote Android APK
 
 on:
   workflow_dispatch:
@@ -52,7 +52,7 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm install
 
-      - name: Build روال web bundle
+      - name: Build NavaNote web bundle
         run: npm run build
 
       - name: Generate Android project
@@ -61,7 +61,7 @@ jobs:
       - name: Sync Capacitor plugins and web bundle
         run: npx cap sync android
 
-      - name: Add offline reminder permissions and روال icons
+      - name: Add offline reminder permissions and NavaNote icons
         run: node scripts/prepare-android.mjs
 
       - name: Build APK
@@ -71,7 +71,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: planner-android-apk
+          name: navanote-android-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
