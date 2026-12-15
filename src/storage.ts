@@ -41,6 +41,11 @@ function normalizePriority(value: unknown): Priority {
   return 'normal'
 }
 
+function finiteNumber(value: unknown, fallback: number): number {
+  const number = Number(value)
+  return Number.isFinite(number) && number >= 0 ? number : fallback
+}
+
 /** Converts both the current format and the earlier Gemini planner JSON format. */
 export function normalizePlannerData(input: unknown): PlannerData | null {
   if (!input || typeof input !== 'object') return null
@@ -60,7 +65,7 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
     color:String(item.color || 'blue'),
     ...(item.location ? {location:String(item.location)} : {}),
     ...(item.notes ? {notes:String(item.notes)} : {}),
-    updatedAt:Number(item.updatedAt)||now+index,
+    updatedAt:finiteNumber(item.updatedAt,now+index),
     ...(item.deleted ? {deleted:true} : {})
   }))
 
@@ -77,7 +82,7 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
         ...(item.time ? {time:String(item.time)} : {}),
         kind:(item.kind==='deadline'||item.kind==='event'?item.kind:'exam') as Deadline['kind'],
         ...(item.notes ? {notes:String(item.notes)} : {}),
-        updatedAt:Number(item.updatedAt)||now+index,
+        updatedAt:finiteNumber(item.updatedAt,now+index),
         ...(item.deleted ? {deleted:true} : {})
       }
     }).filter((item):item is Deadline=>item!==null),
@@ -86,7 +91,7 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
       if(!date) return null
       const type=String(item.type || '')
       const kind:Deadline['kind']=/ددلاین|پروژه/i.test(type)?'deadline':/کوییز/i.test(type)?'event':'exam'
-      return {id:String(item.id || `legacy-exam-${index}`),title:String(item.title || 'امتحان بدون عنوان'),date,...(item.time?{time:String(item.time)}:{}),kind,updatedAt:Number(item.updatedAt)||now+1000+index,...(item.deleted?{deleted:true}:{})}
+      return {id:String(item.id || `legacy-exam-${index}`),title:String(item.title || 'امتحان بدون عنوان'),date,...(item.time?{time:String(item.time)}:{}),kind,updatedAt:finiteNumber(item.updatedAt,now+1000+index),...(item.deleted?{deleted:true}:{})}
     }).filter((item):item is Deadline=>item!==null)
   ]
 
@@ -122,13 +127,13 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
       ...(dueAt ? {dueAt} : {}),
       done:Boolean(item.done),
       ...(item.notes ? {notes:String(item.notes)} : {}),
-      updatedAt:Number(item.updatedAt)||now+(legacy?2000:0)+index,
+      updatedAt:finiteNumber(item.updatedAt,now+(legacy?2000:0)+index),
       ...(item.deleted?{deleted:true}:{})
     }
   }
   const tasks:Task[]=[...currentTasks.filter(Boolean).map((item,index)=>normalizeTask(item,index)),...oldTodos.filter(Boolean).map((item,index)=>normalizeTask(item,index,true))]
 
-  return {tasks,classes,deadlines,revision:Number(raw.revision)||now}
+  return {tasks,classes,deadlines,revision:finiteNumber(raw.revision,now)}
 }
 
 function hasAnyRecords(data:PlannerData) {
