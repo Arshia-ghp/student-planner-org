@@ -33,8 +33,26 @@ function copyTree(source, destination) {
   for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
     const from = path.join(source, entry.name)
     const to = path.join(destination, entry.name)
-    if (entry.isDirectory()) copyTree(from, to)
-    else fs.copyFileSync(from, to)
+    if (entry.isDirectory()) {
+      copyTree(from, to)
+    } else {
+      // Android resource filenames must be unique regardless of extension.
+      // Keep the raster notification icon when both PNG and XML variants
+      // exist; otherwise AAPT reports duplicate drawable/ic_stat_planner.
+      const isVectorXml = entry.name.toLowerCase().endsWith('.xml')
+      const matchingPng = path.join(
+        source,
+        `${path.basename(entry.name, path.extname(entry.name))}.png`
+      )
+      const destinationPng = path.join(
+        destination,
+        `${path.basename(entry.name, path.extname(entry.name))}.png`
+      )
+      if (isVectorXml && (fs.existsSync(matchingPng) || fs.existsSync(destinationPng))) {
+        continue
+      }
+      fs.copyFileSync(from, to)
+    }
   }
 }
 
