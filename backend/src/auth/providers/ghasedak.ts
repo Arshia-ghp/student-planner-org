@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { SmsDeliveryError, type OtpSmsMessage, type SmsProvider } from '../sms-provider.js'
 
 export type FetchLike = typeof fetch
@@ -11,6 +12,13 @@ export type GhasedakSmsConfig = {
 type GhasedakResponse = {
   IsSuccess?: boolean
   StatusCode?: number | string
+}
+
+function toIranianLocalMobile(phoneE164: string): string {
+  if (!/^\+989\d{9}$/.test(phoneE164)) {
+    throw new SmsDeliveryError()
+  }
+  return `0${phoneE164.slice(3)}`
 }
 
 export class GhasedakSmsProvider implements SmsProvider {
@@ -27,6 +35,8 @@ export class GhasedakSmsProvider implements SmsProvider {
   }
 
   async sendOtp(message: OtpSmsMessage): Promise<void> {
+    const mobile = toIranianLocalMobile(message.to)
+
     try {
       const response = await this.fetcher(
         'https://gateway.ghasedak.me/rest/api/v1/WebService/SendOtpWithParams',
@@ -37,9 +47,14 @@ export class GhasedakSmsProvider implements SmsProvider {
             ApiKey: this.config.apiKey
           },
           body: JSON.stringify({
-            receptors: [message.to],
+            receptors: [{
+              mobile,
+              clientReferenceId: randomUUID()
+            }],
             templateName: this.config.templateName,
-            param1: message.code
+            param1: message.code,
+            isVoice: false,
+            udh: false
           }),
           signal: AbortSignal.timeout(this.timeoutMs)
         }
