@@ -478,16 +478,7 @@ export function registerAuthRoutes(
         sessionId: nextSessionId
       }, options.accessTokenSecret)
 
-      await client.query(
-        `UPDATE auth_refresh_sessions
-         SET revoked_at = NOW(),
-             revoke_reason = 'rotated',
-             replaced_by_session_id = $2,
-             last_used_at = NOW()
-         WHERE id = $1`,
-        [session.id, nextSessionId]
-      )
-
+      // Insert the replacement before linking the old row to it (FK constraint).
       await client.query(
         `INSERT INTO auth_refresh_sessions (
            id, user_id, device_id, token_hash, family_id, expires_at
@@ -501,6 +492,16 @@ export function registerAuthRoutes(
           session.family_id,
           REFRESH_TOKEN_TTL_SECONDS
         ]
+      )
+
+      await client.query(
+        `UPDATE auth_refresh_sessions
+         SET revoked_at = NOW(),
+             revoke_reason = 'rotated',
+             replaced_by_session_id = $2,
+             last_used_at = NOW()
+         WHERE id = $1`,
+        [session.id, nextSessionId]
       )
 
       await client.query(
