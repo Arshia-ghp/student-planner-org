@@ -1,3 +1,4 @@
+
 import Fastify, { type FastifyInstance } from 'fastify'
 import cors from '@fastify/cors'
 import helmet from '@fastify/helmet'
@@ -6,6 +7,7 @@ import type pg from 'pg'
 import { loadConfig, type AppConfig } from './config.js'
 import { createPool } from './db.js'
 import { registerAuthRoutes } from './auth/routes.js'
+import { registerSyncRoutes } from './sync/routes.js'
 import type { SmsProvider } from './auth/sms-provider.js'
 
 const API_VERSION = '0.1.0'
@@ -111,6 +113,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   if (options.auth && pool) {
     registerAuthRoutes(app, pool, options.auth)
+    registerSyncRoutes(app, pool, options.auth.accessTokenSecret)
   }
 
   app.addHook('onClose', async () => {
