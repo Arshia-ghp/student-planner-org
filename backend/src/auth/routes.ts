@@ -601,7 +601,7 @@ export function registerAuthRoutes(
 
   app.delete('/v1/auth/devices/:deviceId', { preHandler: requireSession }, async (request, reply) => {
     const auth = request.auth
-    if (!auth) return unauthorized(reply)
+    if (!auth) return invalidRefresh(reply)
 
     const params = z.object({ deviceId: z.string().uuid() }).safeParse(request.params)
     if (!params.success) return invalidBody(reply)
