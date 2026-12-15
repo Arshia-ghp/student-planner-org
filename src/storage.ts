@@ -391,7 +391,11 @@ export function loadData(): PlannerData {
 export function saveData(data: PlannerData): Promise<void> {
   const cloned = JSON.parse(JSON.stringify(data)) as PlannerData
   // Normalize before persistence so read-back verification compares one canonical representation.
-  const snapshot = normalizePlannerData(cloned) || cloned
+  const canonical = normalizePlannerData(cloned) || cloned
+  const snapshot: PlannerData = {
+    ...canonical,
+    revision: Math.max(Date.now(), finiteNumber(canonical.revision, 0) + 1)
+  }
   cachedData = snapshot
   const record = createStoredRecord(snapshot)
 
