@@ -50,7 +50,7 @@ jobs:
         run: sdkmanager "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS}"
 
       - name: Install JavaScript dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build NavaNote web bundle
         run: npm run build
