@@ -73,13 +73,20 @@ if (!gradle.includes('signingConfigs {')) {
   gradle = gradle.replace(buildTypesMarker, signingBlock + buildTypesMarker)
 }
 
-if (!/signingConfig\s+signingConfigs\.release/.test(gradle)) {
-  const releaseBlock = /(        release\s*\{\s*\n)/
-  if (!releaseBlock.test(gradle)) {
+const buildTypesIndex = gradle.indexOf('    buildTypes {')
+if (buildTypesIndex < 0) {
+  throw new Error('بخش buildTypes در build.gradle پیدا نشد؛ امضای انتشار اضافه نشد.')
+}
+const beforeBuildTypes = gradle.slice(0, buildTypesIndex)
+let buildTypes = gradle.slice(buildTypesIndex)
+if (!/signingConfig\s+signingConfigs\.release/.test(buildTypes)) {
+  const releaseBlock = /(^        release\s*\{\s*\n)/m
+  if (!releaseBlock.test(buildTypes)) {
     throw new Error('بخش buildTypes.release در build.gradle پیدا نشد؛ امضای انتشار اضافه نشد.')
   }
-  gradle = gradle.replace(releaseBlock, '$1            signingConfig signingConfigs.release\n')
+  buildTypes = buildTypes.replace(releaseBlock, '$1            signingConfig signingConfigs.release\n')
 }
+gradle = beforeBuildTypes + buildTypes
 
 fs.writeFileSync(gradlePath, gradle, 'utf8')
 console.log('Android release configured: versionName=' + version + ', versionCode=' + versionCode + ', stable signing enabled.')
