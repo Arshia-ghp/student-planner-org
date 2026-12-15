@@ -154,6 +154,29 @@ describe('OTP authentication routes', () => {
     expect(accessClaims.userId).toBe(verified.user.id)
     expect(accessClaims.deviceId).toBe(verified.device.id)
 
+    const unauthenticatedMe = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me'
+    })
+    expect(unauthenticatedMe.statusCode).toBe(401)
+
+    const authenticatedMe = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${verified.accessToken}` }
+    })
+    expect(authenticatedMe.statusCode).toBe(200)
+    expect(authenticatedMe.json().user.phone).toBe('+98' + phone.slice(1))
+
+    const devices = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/devices',
+      headers: { authorization: `Bearer ${verified.accessToken}` }
+    })
+    expect(devices.statusCode).toBe(200)
+    expect(devices.json().devices).toHaveLength(1)
+    expect(devices.json().devices[0].current).toBe(true)
+
     const refreshResponse = await app.inject({
       method: 'POST',
       url: '/v1/auth/refresh',
@@ -162,6 +185,20 @@ describe('OTP authentication routes', () => {
     expect(refreshResponse.statusCode).toBe(200)
     const refreshed = refreshResponse.json()
     expect(refreshed.refreshToken).not.toBe(verified.refreshToken)
+
+    const oldAccessAfterRotation = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${verified.accessToken}` }
+    })
+    expect(oldAccessAfterRotation.statusCode).toBe(401)
+
+    const newAccessAfterRotation = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${refreshed.accessToken}` }
+    })
+    expect(newAccessAfterRotation.statusCode).toBe(200)
 
     const replayResponse = await app.inject({
       method: 'POST',
@@ -268,6 +305,114 @@ describe('OTP authentication routes', () => {
     })
     expect(logout.statusCode).toBe(200)
     expect(logout.json()).toEqual({ ok: true })
+
+    const refresh = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(refresh.statusCode).toBe(401)
+  })
+
+  it('revokes a device and all of its sessions', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+
+    const verifiedResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'android'
+      }
+    })
+    expect(verifiedResponse.statusCode).toBe(200)
+    const verified = verifiedResponse.json()
+
+    const revokeResponse = await app.inject({
+      method: 'DELETE',
+      url: `/v1/auth/devices/${verified.device.id}`,
+      headers: { authorization: `Bearer ${verified.accessToken}` }
+    })
+    expect(revokeResponse.statusCode).toBe(200)
+
+    const meAfterRevoke = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${verified.accessToken}` }
+    })
+    expect(meAfterRevoke.statusCode).toBe(401)
+
+    const refreshAfterRevoke = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(refreshAfterRevoke.statusCode).toBe(401)
+  })
+
+  it('revokes every active device session on logout-all', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    const verifiedResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'web'
+      }
+    })
+    const verified = verifiedResponse.json()
+
+    const logoutAll = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/logout-all',
+      headers: { authorization: `Bearer ${verified.accessToken}` }
+    })
+    expect(logoutAll.statusCode).toBe(200)
+
+    const meAfterLogout = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${verified.accessToken}` }
+    })
+    expect(meAfterLogout.statusCode).toBe(401)
+  })
+
+  it('enforces the 90-day absolute refresh-family lifetime', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    const verifiedResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'web'
+      }
+    })
+    const verified = verifiedResponse.json()
+
+    await pool.query(
+      `UPDATE auth_refresh_sessions
+       SET issued_at = NOW() - INTERVAL '91 days'
+       WHERE token_hash = $1`,
+      [hashRefreshToken(verified.refreshToken)]
+    )
 
     const refresh = await app.inject({
       method: 'POST',
