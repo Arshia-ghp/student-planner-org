@@ -553,3 +553,8 @@ body,button,input,select,textarea{font-family:Vazirmatn,"IRANSansX","Segoe UI",T
 .app-shell[data-color-mode="light"] .deadline-banner{background:color-mix(in srgb,var(--accent-soft) 58%,var(--surface));}
 .app-shell[data-color-mode="light"] .btn-secondary{background:var(--surface-muted);border-color:var(--border);}
 .app-shell[data-color-mode="light"] .welcome-art{box-shadow:0 10px 26px #17171716}
+
+/* NavaNote selected wordmark colors */
+.app-shell .brand .brand-wordmark{letter-spacing:-.45px;white-space:nowrap}
+.app-shell .brand .brand-wordmark .wordmark-nava{color:#F5F7FA}
+.app-shell .brand .brand-wordmark .wordmark-note{color:#35B9AB}

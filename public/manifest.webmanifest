@@ -11,10 +11,16 @@
   "theme_color": "#F1EFEA",
   "icons": [
     {
-      "src": "./planner-logo.png?v=8",
+      "src": "./planner-logo.png?v=9",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./navanote-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

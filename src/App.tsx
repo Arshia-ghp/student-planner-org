@@ -370,7 +370,7 @@ export default function App() {
   ]
   return <div className="app-shell" dir="rtl" data-palette={palette} data-theme={displayMode} data-color-mode={effectiveMode} style={{'--custom-primary':customColors.primary,'--custom-secondary':customColors.secondary,'--custom-highlight':customColors.highlight,'--custom-tint':customColors.tint,'--custom-on-primary':colorForeground(customColors.primary),'--custom-on-highlight':colorForeground(customColors.highlight)} as CSSProperties}>
     <aside className={`sidebar ${mobileMenu?'show':''}`}>
-      <div className="brand"><div className="brand-icon"><PlannerLogo/></div><div><b>{PRODUCT_NAME}</b><small>{PRODUCT_TAGLINE}</small></div><button className="mobile-close" onClick={()=>setMobileMenu(false)}><X/></button></div>
+      <div className="brand"><div className="brand-icon"><PlannerLogo/></div><div><b className="brand-wordmark"><span className="wordmark-nava">Nava</span><span className="wordmark-note">Note</span></b><small>{PRODUCT_TAGLINE}</small></div><button className="mobile-close" onClick={()=>setMobileMenu(false)}><X/></button></div>
       <div className="side-label">فضای کاری</div>
       <nav>{nav.map(n=><button key={n.id} className={`nav-item ${tab===n.id?'active':''}`} onClick={()=>{setTab(n.id);setMobileMenu(false)}}><n.icon size={19}/><span>{n.label}</span>{n.id==='tasks'&&pending.length>0&&<em>{persianDigits(pending.length)}</em>}</button>)}</nav>
       <div className="sidebar-bottom"><div className="sync-mini"><span className={`status-dot ${syncState.includes('انجام شد')?'online':''}`}></span><div><b>وضعیت همگام‌سازی</b><small>{(['همگام‌سازی دوطرفه با موفقیت انجام شد','اطلاعات با موفقیت در فضای ابری ذخیره شد','اطلاعات ابری دریافت شد'].includes(syncState))?'متصل':'محلی / آفلاین'}</small></div></div><p>نسخه {PRODUCT_VERSION.replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]).replaceAll('.', '٫')}</p></div>
@@ -379,7 +379,7 @@ export default function App() {
       <header className="topbar"><button className="hamburger" onClick={()=>setMobileMenu(true)}><Menu/></button><div className="breadcrumb">{PRODUCT_NAME} <span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><span className="today-chip"><CalendarDays size={15}/>{todayLabel()}</span><button className="icon-btn" title="همگام‌سازی" onClick={()=>sync()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button><div className="avatar" aria-label={`لوگوی ${PRODUCT_NAME}`}><PlannerLogo/></div></div></header>
       <div className="page-content">
         {tab==='overview'&&<section>
-          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png?v=8" alt={`نشان اختصاصی ${PRODUCT_NAME}`} /></div></div>
+          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png?v=9" alt={`نشان اختصاصی ${PRODUCT_NAME}`} /></div></div>
           <div className="stats-grid">
             <Stat icon={<BookOpen/>} label="برنامه‌های هفتگی" value={activeClasses.length} tone="violet" hint="کلاس و فعالیت ثابت"/>
             <Stat icon={<ListTodo/>} label="کارهای باقی‌مانده" value={pending.length} tone="blue" hint={`${persianDigits(activeTasks.filter(x=>x.done).length)} کار تکمیل‌شده`}/>
@@ -408,7 +408,7 @@ export default function App() {
   </div>
 }
 
-function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png?v=8" alt={`لوگوی ${PRODUCT_NAME}`}/>}
+function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png?v=9" alt={`لوگوی ${PRODUCT_NAME}`}/>}
 
 function Stat({icon,label,value,tone,hint}:{icon:ReactNode;label:string;value:string|number;tone:string;hint:string}) {return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-copy"><span>{label}</span><strong>{typeof value==='number'?persianDigits(value):value}</strong><small>{hint}</small></div></div>}
 function PageTitle({title,desc,action,onAction}:{title:string;desc:string;action?:string;onAction?:()=>void}){return <div className="page-title"><div><h1>{title}</h1><p>{desc}</p></div>{action&&<button className="btn-primary" onClick={onAction}><Plus size={17}/>{action}</button>}</div>}
