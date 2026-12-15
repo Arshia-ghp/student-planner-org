@@ -1,0 +1,66 @@
+name: NavaNote Backend CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/backend-foundation
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: navanote
+          POSTGRES_PASSWORD: navanote_ci_password
+          POSTGRES_DB: navanote
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U navanote -d navanote"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://navanote:navanote_ci_password@127.0.0.1:5432/navanote
+      DATABASE_SSL: disable
+      CORS_ORIGINS: https://localhost,http://localhost:5173
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build backend
+        run: npm run build
+
+      - name: Apply PostgreSQL migrations
+        run: npm run db:migrate
