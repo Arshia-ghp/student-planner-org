@@ -389,7 +389,9 @@ export function loadData(): PlannerData {
  * A localStorage recovery record is kept if IndexedDB becomes unavailable.
  */
 export function saveData(data: PlannerData): Promise<void> {
-  const snapshot = JSON.parse(JSON.stringify(data)) as PlannerData
+  const cloned = JSON.parse(JSON.stringify(data)) as PlannerData
+  // Normalize before persistence so read-back verification compares one canonical representation.
+  const snapshot = normalizePlannerData(cloned) || cloned
   cachedData = snapshot
   const record = createStoredRecord(snapshot)
 
