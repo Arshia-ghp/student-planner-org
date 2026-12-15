@@ -1,4 +1,4 @@
-const CACHE = 'navanote-shell-v1.3.7';
+const CACHE = 'navanote-shell-v1.3.8';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './planner-logo.png', './navanote-maskable.png'];
 
 self.addEventListener('install', event => {
