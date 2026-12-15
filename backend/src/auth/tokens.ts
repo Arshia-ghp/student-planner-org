@@ -3,6 +3,7 @@ import { jwtVerify, SignJWT } from 'jose'
 
 export const ACCESS_TOKEN_TTL_SECONDS = 15 * 60
 export const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60
+export const REFRESH_FAMILY_MAX_AGE_SECONDS = 90 * 24 * 60 * 60
 
 const TOKEN_ISSUER = 'navanote-api'
 const TOKEN_AUDIENCE = 'navanote-app'

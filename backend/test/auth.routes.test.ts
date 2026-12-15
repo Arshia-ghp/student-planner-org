@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { buildApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
 import { verifyOtp } from '../src/auth/otp.js'
-import { verifyAccessToken } from '../src/auth/tokens.js'
+import { hashRefreshToken, verifyAccessToken } from '../src/auth/tokens.js'
 import type { FastifyInstance } from 'fastify'
 import type { OtpSmsMessage, SmsProvider } from '../src/auth/sms-provider.js'
 

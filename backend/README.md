@@ -20,9 +20,13 @@
 - `POST /v1/auth/otp/verify` — بدنه شامل `phone`، `code`، `deviceKey`، `platform` و displayName اختیاری. تأیید موفق حساب/دستگاه را ایجاد یا بازیابی و توکن‌ها را برمی‌گرداند.
 - `POST /v1/auth/refresh` — Refresh Token قبلی را با توکن جدید جایگزین می‌کند.
 - `POST /v1/auth/logout` — نشست متناظر با Refresh Token را باطل می‌کند.
+- `GET /v1/auth/me` — پروفایل حساب با Access Token معتبر.
+- `GET /v1/auth/devices` — فهرست دستگاه‌های فعال حساب.
+- `DELETE /v1/auth/devices/:deviceId` — لغو دسترسی دستگاه و تمام نشست‌های آن.
+- `POST /v1/auth/logout-all` — خروج از تمام نشست‌های حساب.
 - `GET /health/live` و `GET /health/ready` — بررسی وضعیت سرویس و DB.
 
-Access Token پانزده دقیقه اعتبار دارد. Refresh Token سی روز عمر دارد و با هر بار refresh چرخش می‌کند. استفاده مجدد از توکن چرخش‌یافته باعث ابطال خانواده نشست می‌شود. حداکثر عمر مطلق family در مرحله بعد تکمیل می‌شود.
+Access Token پانزده دقیقه اعتبار دارد و در هر درخواست محافظت‌شده، وضعیت session و device آن در دیتابیس بررسی می‌شود. Refresh Token با هر بار استفاده چرخش می‌کند؛ هر توکن قبلی فقط یک بار قابل استفاده بوده و استفاده مجدد از آن کل خانواده نشست را باطل می‌کند. عمر هر Refresh Token حداکثر ۳۰ روز و عمر مطلق هر خانواده نشست ۹۰ روز است.
 
 ## اجرای محلی در Windows
 
@@ -74,7 +78,8 @@ docker compose down
 - ارسال OTP، cooldown و سقف درخواست با advisory transaction lock در PostgreSQL هم‌زمانی را کنترل می‌کنند.
 - درخواست پیامک بعد از commit شدن challenge انجام می‌شود؛ اگر provider شکست بخورد، challenge باطل می‌شود.
 - Refresh Token فقط یک بار قابل چرخش است؛ استفاده مجدد از توکن قدیمی کل family را باطل می‌کند.
-- دسترسی Sync هنوز پیاده‌سازی نشده؛ JWT به‌تنهایی برای مجوزدهی endpointهای Sync کافی فرض نمی‌شود. هر route محافظت‌شده باید session و device فعال را نیز بررسی کند.
+- Access Token در هر درخواست محافظت‌شده از نظر امضا، issuer، audience و انقضا بررسی می‌شود؛ سپس session، کاربر، دستگاه، لغو نشست و عمر مطلق خانواده در PostgreSQL کنترل می‌شود.
+- دسترسی Sync هنوز پیاده‌سازی نشده؛ هر route محافظت‌شده باید از همین session guard استفاده کند و مالکیت را فقط از claimهای معتبر سمت سرور بگیرد.
 - Trust proxy به‌صورت پیش‌فرض خاموش است؛ فقط پراکسی‌های مشخص‌شده در `TRUST_PROXY_CIDRS` مورد اعتماد قرار می‌گیرند.
 - Google Apps Script و Sync فعلی حذف نمی‌شود تا انتقال و تطبیق کامل داده‌ها تأیید شود.
 

@@ -14,9 +14,11 @@ import {
   verifyOtp
 } from './otp.js'
 import type { SmsProvider } from './sms-provider.js'
+import { createSessionGuard } from './guard.js'
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   REFRESH_TOKEN_TTL_SECONDS,
+  REFRESH_FAMILY_MAX_AGE_SECONDS,
   generateRefreshToken,
   hashRefreshToken,
   isRefreshTokenFormatValid,
@@ -92,6 +94,7 @@ export function registerAuthRoutes(
   if (options.otpPepper.length < 32 || options.accessTokenSecret.length < 32) {
     throw new Error('Authentication secrets must contain at least 32 characters.')
   }
+  const requireSession = createSessionGuard(pool, options.accessTokenSecret)
 
   app.post('/v1/auth/otp/request', async (request, reply) => {
     const parsed = requestOtpSchema.safeParse(request.body)
@@ -422,12 +425,16 @@ export function registerAuthRoutes(
         device_id: string
         family_id: string
         expires_at: Date
+        family_issued_at: Date
         revoked_at: Date | null
         user_status: string
         device_revoked_at: Date | null
       }>(
         `SELECT
            s.id, s.user_id, s.device_id, s.family_id, s.expires_at,
+           (SELECT MIN(root.issued_at)
+            FROM auth_refresh_sessions root
+            WHERE root.family_id = s.family_id) AS family_issued_at,
            s.revoked_at, u.status AS user_status, d.revoked_at AS device_revoked_at
          FROM auth_refresh_sessions s
          JOIN app_users u ON u.id = s.user_id
@@ -457,6 +464,7 @@ export function registerAuthRoutes(
 
       if (
         new Date(session.expires_at).getTime() <= Date.now() ||
+        new Date(session.family_issued_at).getTime() + REFRESH_FAMILY_MAX_AGE_SECONDS * 1000 <= Date.now() ||
         session.user_status !== 'active' ||
         session.device_revoked_at
       ) {
@@ -510,13 +518,17 @@ export function registerAuthRoutes(
       )
       await client.query('COMMIT')
 
+      const familyRemainingSeconds = Math.max(0, Math.floor(
+        (new Date(session.family_issued_at).getTime() + REFRESH_FAMILY_MAX_AGE_SECONDS * 1000 - Date.now()) / 1000
+      ))
+
       return reply.code(200).send({
         ok: true,
         tokenType: 'Bearer',
         accessToken,
         refreshToken: nextRefreshToken,
         accessExpiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
-        refreshExpiresInSeconds: REFRESH_TOKEN_TTL_SECONDS
+        refreshExpiresInSeconds: Math.min(REFRESH_TOKEN_TTL_SECONDS, familyRemainingSeconds)
       })
     } catch {
       await client.query('ROLLBACK').catch(() => undefined)
@@ -525,6 +537,119 @@ export function registerAuthRoutes(
     } finally {
       client.release()
     }
+  })
+
+
+  app.get('/v1/auth/me', { preHandler: requireSession }, async request => {
+    const auth = request.auth
+    if (!auth) return { ok: false, error: 'authentication_required' }
+
+    const result = await pool.query<{
+      id: string
+      phone_e164: string
+      created_at: Date
+    }>(
+      `SELECT id, phone_e164, created_at
+       FROM app_users
+       WHERE id = $1 AND status = 'active'`,
+      [auth.userId]
+    )
+    const user = result.rows[0]
+    if (!user) return { ok: false, error: 'authentication_required' }
+
+    return {
+      ok: true,
+      user: {
+        id: user.id,
+        phone: user.phone_e164,
+        createdAt: user.created_at
+      },
+      currentDeviceId: auth.deviceId
+    }
+  })
+
+  app.get('/v1/auth/devices', { preHandler: requireSession }, async request => {
+    const auth = request.auth
+    if (!auth) return { ok: false, error: 'authentication_required' }
+
+    const result = await pool.query<{
+      id: string
+      display_name: string | null
+      platform: 'web' | 'android'
+      created_at: Date
+      last_seen_at: Date
+    }>(
+      `SELECT id, display_name, platform, created_at, last_seen_at
+       FROM user_devices
+       WHERE user_id = $1 AND revoked_at IS NULL
+       ORDER BY last_seen_at DESC`,
+      [auth.userId]
+    )
+
+    return {
+      ok: true,
+      devices: result.rows.map(device => ({
+        id: device.id,
+        displayName: device.display_name,
+        platform: device.platform,
+        createdAt: device.created_at,
+        lastSeenAt: device.last_seen_at,
+        current: device.id === auth.deviceId
+      }))
+    }
+  })
+
+  app.delete('/v1/auth/devices/:deviceId', { preHandler: requireSession }, async (request, reply) => {
+    const auth = request.auth
+    if (!auth) return unauthorized(reply)
+
+    const params = z.object({ deviceId: z.string().uuid() }).safeParse(request.params)
+    if (!params.success) return invalidBody(reply)
+
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const revoked = await client.query(
+        `UPDATE user_devices
+         SET revoked_at = NOW()
+         WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`,
+        [params.data.deviceId, auth.userId]
+      )
+
+      if (revoked.rowCount !== 1) {
+        await client.query('ROLLBACK')
+        return reply.code(404).send({ ok: false, error: 'device_not_found' })
+      }
+
+      await client.query(
+        `UPDATE auth_refresh_sessions
+         SET revoked_at = NOW(), revoke_reason = 'device_revoked'
+         WHERE device_id = $1 AND revoked_at IS NULL`,
+        [params.data.deviceId]
+      )
+      await client.query('COMMIT')
+      return reply.code(200).send({ ok: true })
+    } catch {
+      await client.query('ROLLBACK').catch(() => undefined)
+      request.log.error('Device revocation failed.')
+      return reply.code(503).send({ ok: false, error: 'service_unavailable' })
+    } finally {
+      client.release()
+    }
+  })
+
+  app.post('/v1/auth/logout-all', { preHandler: requireSession }, async request => {
+    const auth = request.auth
+    if (!auth) return { ok: false, error: 'authentication_required' }
+
+    await pool.query(
+      `UPDATE auth_refresh_sessions
+       SET revoked_at = NOW(), revoke_reason = 'logout_all'
+       WHERE user_id = $1 AND revoked_at IS NULL`,
+      [auth.userId]
+    )
+
+    return { ok: true }
   })
 
   app.post('/v1/auth/logout', async (request, reply) => {
