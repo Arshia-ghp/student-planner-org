@@ -379,7 +379,7 @@ export default function App() {
       <header className="topbar"><button className="hamburger" onClick={()=>setMobileMenu(true)}><Menu/></button><div className="breadcrumb">{PRODUCT_NAME} <span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><span className="today-chip"><CalendarDays size={15}/>{todayLabel()}</span><button className="icon-btn" title="همگام‌سازی" onClick={()=>sync()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button><div className="avatar" aria-label={`لوگوی ${PRODUCT_NAME}`}><PlannerLogo/></div></div></header>
       <div className="page-content">
         {tab==='overview'&&<section>
-          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png?v=7" alt={`نشان ${PRODUCT_NAME}؛ وظیفه انجام‌شده`} /></div></div>
+          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png?v=8" alt={`نشان اختصاصی ${PRODUCT_NAME}`} /></div></div>
           <div className="stats-grid">
             <Stat icon={<BookOpen/>} label="برنامه‌های هفتگی" value={activeClasses.length} tone="violet" hint="کلاس و فعالیت ثابت"/>
             <Stat icon={<ListTodo/>} label="کارهای باقی‌مانده" value={pending.length} tone="blue" hint={`${persianDigits(activeTasks.filter(x=>x.done).length)} کار تکمیل‌شده`}/>
@@ -408,7 +408,7 @@ export default function App() {
   </div>
 }
 
-function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png?v=7" alt={`لوگوی ${PRODUCT_NAME}`}/>}
+function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png?v=8" alt={`لوگوی ${PRODUCT_NAME}`}/>}
 
 function Stat({icon,label,value,tone,hint}:{icon:ReactNode;label:string;value:string|number;tone:string;hint:string}) {return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-copy"><span>{label}</span><strong>{typeof value==='number'?persianDigits(value):value}</strong><small>{hint}</small></div></div>}
 function PageTitle({title,desc,action,onAction}:{title:string;desc:string;action?:string;onAction?:()=>void}){return <div className="page-title"><div><h1>{title}</h1><p>{desc}</p></div>{action&&<button className="btn-primary" onClick={onAction}><Plus size={17}/>{action}</button>}</div>}

@@ -11,7 +11,7 @@
   "theme_color": "#F1EFEA",
   "icons": [
     {
-      "src": "./planner-logo.png?v=7",
+      "src": "./planner-logo.png?v=8",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

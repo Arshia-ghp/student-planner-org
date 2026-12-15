@@ -41,7 +41,7 @@ function copyTree(source, destination) {
 // The Capacitor Android template already creates
 // res/values/ic_launcher_background.xml with a color named
 // `ic_launcher_background`. Our custom android-assets bundle contains the
-// same resource in planner_colors.xml (black background). Remove the template
+// same resource in planner_colors.xml (warm neutral background). Remove the template
 // definition before copying the custom resources so AAPT does not fail with
 // a duplicate-resource error. The custom planner_colors.xml remains the single
 // source of truth for @color/ic_launcher_background.
@@ -55,10 +55,10 @@ if (fs.existsSync(defaultLauncherBackgroundPath)) {
   fs.rmSync(defaultLauncherBackgroundPath)
 }
 
-// Install the exact supplied NavaNote logo as Android launcher icon and status-bar icon.
+// Install the transparent NavaNote mark on a warm neutral Android launcher background and a matching monochrome status icon.
 for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue
   copyTree(path.join(assetsRoot, entry.name), path.join(androidRoot, 'res', entry.name))
 }
 
-console.log('Android notification permissions, black-background NavaNote icon, status icon and sound installed.')
+console.log('Android notification permissions, transparent NavaNote mark, warm adaptive-icon background, status icon and sound installed.')

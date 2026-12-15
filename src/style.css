@@ -113,8 +113,8 @@
 
 /* Persian calendar picker and the current product mark. */
 .app-shell .brand-icon .planner-logo{object-fit:contain}
-.app-shell .welcome-art{width:142px;height:142px;flex:none;margin-left:35px;border-radius:18px;background:#000;transform:none;color:inherit;overflow:visible}
-.welcome-logo-image{display:block;width:100%;height:100%;object-fit:contain;background:#000;border-radius:inherit;filter:drop-shadow(0 12px 18px #02061735)}
+.app-shell .welcome-art{width:142px;height:142px;flex:none;margin-left:35px;border-radius:18px;background:transparent;transform:none;color:inherit;overflow:visible}
+.welcome-logo-image{display:block;width:100%;height:100%;object-fit:contain;background:transparent;border-radius:0;filter:drop-shadow(0 8px 14px #02061718)}
 .persian-picker{position:relative;width:100%;direction:rtl}
 .persian-picker-input-wrap{position:relative;display:flex;align-items:center}
 .persian-picker-input{padding-left:43px;cursor:pointer;direction:rtl;text-align:right}
@@ -138,47 +138,50 @@
 @media(max-width:700px){.app-shell .welcome-art{width:78px;height:78px;margin:0 0 0 5px}.welcome-logo-image{filter:drop-shadow(0 5px 8px #02061735)}}
 
 
-/* Exact user-supplied Planner mark: black fills all transparent pixels. */
+/* NavaNote identity: transparent logo artwork; no black tile behind the mark. */
 .app-shell .brand-icon,
 .app-shell .avatar {
-  background: #000 !important;
-  color: #fff;
+  background: transparent !important;
+  color: inherit;
   box-shadow: none;
-  overflow: hidden;
-  border-radius: 12px;
+  overflow: visible;
+  border-radius: 0;
   padding: 0;
 }
+.app-shell .brand-icon { width: 43px; height: 43px; }
 .app-shell .brand-icon .planner-logo,
 .app-shell .avatar .planner-logo {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  border-radius: inherit;
+  object-fit: contain;
+  border-radius: 0;
 }
+.app-shell .avatar { width: 34px; height: 34px; }
 .app-shell .welcome-art {
-  background: #000 !important;
-  border-radius: 18px;
+  background: transparent !important;
+  border: 0;
+  border-radius: 0;
   width: 142px;
   height: 142px;
   flex: none;
   margin-left: 35px;
-  border-radius: 18px;
-  background: #000;
   transform: none;
-  overflow: hidden;
-  box-shadow: 0 12px 28px #02061730;
+  overflow: visible;
+  box-shadow: none;
 }
 .app-shell .welcome-logo-image {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  filter: none;
+  object-fit: contain;
+  background: transparent;
+  border-radius: 0;
+  filter: drop-shadow(0 8px 14px #02061718);
 }
-.app-shell .avatar { width: 33px; height: 33px; }
 @media(max-width:700px) {
-  .app-shell .welcome-art { width: 78px; height: 78px; margin: 0 0 0 5px; border-radius: 12px; }
+  .app-shell .welcome-art { width: 78px; height: 78px; margin: 0 0 0 5px; }
+  .app-shell .welcome-logo-image { filter: drop-shadow(0 4px 7px #02061714); }
 }
 
 .field-hint{margin:7px 0 0;color:#8b95a7;font-size:9px;line-height:1.8}.reminder-hint{display:flex;align-items:flex-start;gap:7px;margin-top:10px;padding:10px 11px;border:1px solid #dfece9;border-radius:9px;background:#f0f8f6;color:#4f8079;font-size:9px;line-height:1.9}.reminder-hint svg{flex-shrink:0;margin-top:2px}.app-shell[data-color-mode=dark] .field-hint{color:#9ba7ba}.app-shell[data-color-mode=dark] .reminder-hint{background:#142c2b;border-color:#28504b;color:#a8d5cb}
