@@ -1,4 +1,4 @@
-name: Build Planner Android APK
+name: Build روال Android APK
 
 on:
   workflow_dispatch:
@@ -52,7 +52,7 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm install
 
-      - name: Build Planner web bundle
+      - name: Build روال web bundle
         run: npm run build
 
       - name: Generate Android project
@@ -61,7 +61,7 @@ jobs:
       - name: Sync Capacitor plugins and web bundle
         run: npx cap sync android
 
-      - name: Add offline reminder permissions and Planner icons
+      - name: Add offline reminder permissions and روال icons
         run: node scripts/prepare-android.mjs
 
       - name: Build APK

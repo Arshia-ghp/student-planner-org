@@ -1,8 +1,9 @@
 import type { CapacitorConfig } from '@capacitor/cli'
+import { PRODUCT_NAME } from './src/brand'
 
 const config: CapacitorConfig = {
   appId: 'com.arshia.planner',
-  appName: 'پلنر',
+  appName: PRODUCT_NAME,
   webDir: 'dist',
   server: {
     androidScheme: 'https'

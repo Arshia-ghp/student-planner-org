@@ -6,10 +6,10 @@ const breaks = [-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 206
 const div = (a: number, b: number) => Math.trunc(a / b)
 const mod = (a: number, b: number) => a - Math.trunc(a / b) * b
 
-type JalaliParts = { jy: number; jm: number; jd: number }
+type PersianParts = { jy: number; jm: number; jd: number }
 type GregorianParts = { gy: number; gm: number; gd: number }
 
-function jalCal(jy: number) {
+function persianYearInfo(jy: number) {
   const bl = breaks.length
   const gy = jy + 621
   let leapJ = -14
@@ -54,15 +54,15 @@ function jdnToGregorian(jdn: number): GregorianParts {
   return { gy, gm, gd }
 }
 
-function jalaliToJdn(jy: number, jm: number, jd: number) {
-  const { gy, march } = jalCal(jy)
+function persianToJdn(jy: number, jm: number, jd: number) {
+  const { gy, march } = persianYearInfo(jy)
   return gregorianToJdn(gy, 3, march) + (jm - 1) * 31 - div(jm, 7) * (jm - 7) + jd - 1
 }
 
-function jdnToJalali(jdn: number): JalaliParts {
+function jdnToPersian(jdn: number): PersianParts {
   const { gy } = jdnToGregorian(jdn)
   let jy = gy - 621
-  const r = jalCal(jy)
+  const r = persianYearInfo(jy)
   const firstDay = gregorianToJdn(gy, 3, r.march)
   let k = jdn - firstDay
   let jm: number
@@ -86,48 +86,61 @@ function jdnToJalali(jdn: number): JalaliParts {
 
 function parseISO(value: string): GregorianParts {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
-  if (!match) throw new Error(`تاریخ میلادی نامعتبر است: ${value}`)
-  return { gy: Number(match[1]), gm: Number(match[2]), gd: Number(match[3]) }
+  if (!match) throw new Error(`تاریخ داخلی نامعتبر است: ${value}`)
+  const parts={ gy:Number(match[1]), gm:Number(match[2]), gd:Number(match[3]) }
+  const leap=parts.gy%4===0 && (parts.gy%100!==0 || parts.gy%400===0)
+  const monthLengths=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31]
+  if(parts.gy<1 || parts.gm<1 || parts.gm>12 || parts.gd<1 || parts.gd>monthLengths[parts.gm-1]) {
+    throw new Error(`تاریخ داخلی معتبر نیست: ${value}`)
+  }
+  return parts
 }
 
-export function gregorianToJalali(value: string): JalaliParts {
+export function gregorianToPersian(value: string): PersianParts {
   const { gy, gm, gd } = parseISO(value)
-  return jdnToJalali(gregorianToJdn(gy, gm, gd))
+  return jdnToPersian(gregorianToJdn(gy, gm, gd))
 }
 
-export function jalaliToGregorian(jy: number, jm: number, jd: number) {
-  if (!Number.isInteger(jy) || !Number.isInteger(jm) || !Number.isInteger(jd) || jm < 1 || jm > 12 || jd < 1 || jd > jalaliMonthLength(jy, jm)) {
+export function persianToGregorian(jy: number, jm: number, jd: number) {
+  if (!Number.isInteger(jy) || !Number.isInteger(jm) || !Number.isInteger(jd) || jm < 1 || jm > 12 || jd < 1 || jd > persianMonthLength(jy, jm)) {
     throw new Error('تاریخ شمسی معتبر نیست')
   }
-  const { gy, gm, gd } = jdnToGregorian(jalaliToJdn(jy, jm, jd))
+  const { gy, gm, gd } = jdnToGregorian(persianToJdn(jy, jm, jd))
   return `${gy}-${String(gm).padStart(2, '0')}-${String(gd).padStart(2, '0')}`
 }
 
-export function jalaliMonthLength(jy: number, jm: number) {
+export function persianMonthLength(jy: number, jm: number) {
   if (jm <= 6) return 31
   if (jm <= 11) return 30
-  return jalCal(jy).leap === 0 ? 30 : 29
+  return persianYearInfo(jy).leap === 0 ? 30 : 29
 }
 
-export function jalaliMonthStartWeekday(jy: number, jm: number) {
-  const iso = jalaliToGregorian(jy, jm, 1)
+export function persianMonthStartWeekday(jy: number, jm: number) {
+  const iso = persianToGregorian(jy, jm, 1)
   const { gy, gm, gd } = parseISO(iso)
   const jsDay = new Date(gy, gm - 1, gd, 12).getDay() // Sunday=0
   return (jsDay + 1) % 7 // Saturday=0
 }
 
-export function formatJalaliInput(value?: string) {
+export function formatPersianInput(value?: string) {
   if (!value) return ''
-  const { jy, jm, jd } = gregorianToJalali(value)
+  const { jy, jm, jd } = gregorianToPersian(value)
   return `${persianNumber.format(jy)}/${persianNumber.format(jm).padStart(2, '۰')}/${persianNumber.format(jd).padStart(2, '۰')}`
 }
 
-export function jalaliMonthName(month: number) {
+export function persianMonthName(month: number) {
   return persianMonths[month - 1] || ''
 }
 
 export function persianDigits(value: string | number) {
   return persianNumber.format(typeof value === 'number' ? value : Number(value))
+}
+
+export function formatPersianTime(value?: string) {
+  if (!value) return ''
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value)
+  if (!match) return value
+  return `${persianNumber.format(Number(match[1])).padStart(2, '۰')}:${persianNumber.format(Number(match[2])).padStart(2, '۰')}`
 }
 
 export function todayISO() {
@@ -137,14 +150,18 @@ export function todayISO() {
 
 export function formatDate(value?: string) {
   if (!value) return 'بدون تاریخ'
-  const { jy, jm, jd } = gregorianToJalali(value)
-  return `${persianNumber.format(jd)} ${jalaliMonthName(jm)} ${persianNumber.format(jy)}`
+  const { jy, jm, jd } = gregorianToPersian(value)
+  return `${persianNumber.format(jd)} ${persianMonthName(jm)} ${persianNumber.format(jy)}`
 }
 
 export function remainingDays(value: string) {
-  const target = new Date(value + 'T00:00:00')
-  const now = new Date(); now.setHours(0, 0, 0, 0)
-  return Math.ceil((target.getTime() - now.getTime()) / 86400000)
+  // Compare calendar dates in UTC, not local milliseconds: DST changes must not
+  // turn a one-day difference into 0 or 2 days.
+  const target=parseISO(value)
+  const now=new Date()
+  const targetDay=Math.floor(Date.UTC(target.gy,target.gm-1,target.gd)/86400000)
+  const todayDay=Math.floor(Date.UTC(now.getFullYear(),now.getMonth(),now.getDate())/86400000)
+  return targetDay-todayDay
 }
 
 export function todayLabel() {

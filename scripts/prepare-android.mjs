@@ -55,10 +55,10 @@ if (fs.existsSync(defaultLauncherBackgroundPath)) {
   fs.rmSync(defaultLauncherBackgroundPath)
 }
 
-// Install the exact supplied Planner logo as Android launcher icon and status-bar icon.
+// Install the exact supplied روال logo as Android launcher icon and status-bar icon.
 for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {
   if (!entry.isDirectory()) continue
   copyTree(path.join(assetsRoot, entry.name), path.join(androidRoot, 'res', entry.name))
 }
 
-console.log('Android notification permissions, black-background Planner icon, status icon and sound installed.')
+console.log('Android notification permissions, black-background Rowal icon, status icon and sound installed.')

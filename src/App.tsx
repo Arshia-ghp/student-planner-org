@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, FormEvent, ReactNode } from 'react'
-import { CalendarDays, CheckCircle2, Circle, Clock3, Cloud, Plus, Trash2, Pencil, BookOpen, ListTodo, CalendarClock, LayoutDashboard, Settings, RefreshCw, Download, Upload, X, Sparkles, MapPin, AlertCircle, Check, Menu, Sun, Moon, Monitor, BellRing } from 'lucide-react'
+import { CalendarDays, CheckCircle2, Circle, Clock3, Cloud, Plus, Trash2, Pencil, BookOpen, ListTodo, CalendarClock, LayoutDashboard, Settings, RefreshCw, Download, Upload, X, Sparkles, MapPin, AlertCircle, Check, Menu, Sun, Moon, Monitor, BellRing, Home, MoreHorizontal } from 'lucide-react'
 import type { ClassEvent, Deadline, PlannerData, Priority, Task } from './types'
 import { days, emptyData, priorityRank } from './types'
 import { loadData, saveData, mergeData, normalizePlannerData } from './storage'
-import { formatDate, formatJalaliInput, gregorianToJalali, jalaliMonthLength, jalaliMonthName, jalaliMonthStartWeekday, jalaliToGregorian, persianDigits, persianWeekdays, remainingDays, todayLabel, todayISO } from './date'
+import { formatDate, formatPersianInput, formatPersianTime, gregorianToPersian, persianMonthLength, persianMonthName, persianMonthStartWeekday, persianToGregorian, persianDigits, persianWeekdays, remainingDays, todayLabel, todayISO } from './date'
 import { inspectLocalReminderStatus, requestLocalReminderPermissions, reconcileLocalTaskReminders, scheduleTestLocalNotification } from './localReminders'
+import { PRODUCT_NAME, PRODUCT_TAGLINE, PRODUCT_VERSION } from './brand'
 
 type Tab = 'overview'|'week'|'tasks'|'deadlines'|'settings'
 type SyncResponse = { ok: boolean; data?: PlannerData; error?: string }
-type Palette = 'navy' | 'green' | 'blue' | 'terracotta'
+type Palette = 'navy' | 'green' | 'blue' | 'terracotta' | 'graphite' | 'sand' | 'mist' | 'olive'
 type DisplayMode = 'light' | 'dark' | 'system'
 
 const paletteOptions: { id: Palette; label: string; swatches: string[] }[] = [
+  { id: 'graphite', label: 'ذغالی و نقره‌ای', swatches: ['#17191F', '#555B66', '#AEB5C0', '#F3F4F6'] },
+  { id: 'sand', label: 'شن و سنگ گرم', swatches: ['#3E332B', '#9A7962', '#D6C1AC', '#F6F1EA'] },
+  { id: 'mist', label: 'مه و سنگ آبی', swatches: ['#253447', '#647C96', '#B8C6D5', '#F1F5F9'] },
+  { id: 'olive', label: 'زیتونی و خاکی', swatches: ['#34372B', '#777C5C', '#B7B69A', '#F3F1E7'] },
   { id: 'navy', label: 'سرمه‌ای و فیروزه‌ای', swatches: ['#172554', '#2563EB', '#14B8A6', '#F8FAFC'] },
   { id: 'green', label: 'سبز زمردی و کرم', swatches: ['#14532D', '#16A34A', '#A7C4A0', '#FAF7F0'] },
   { id: 'blue', label: 'آبی و آسمانی', swatches: ['#1E3A8A', '#2563EB', '#38BDF8', '#EFF6FF'] },
@@ -82,9 +87,10 @@ export default function App() {
   const [reminderEnabled,setReminderEnabled] = useState(false)
   const [reminderBusy,setReminderBusy] = useState(false)
   const [mobileMenu,setMobileMenu] = useState(false)
+  const [selectedDay,setSelectedDay] = useState(()=> (new Date().getDay()+1)%7)
   const [palette,setPalette] = useState<Palette>(()=>{
     const saved=localStorage.getItem('planner-palette')
-    return saved==='green'||saved==='blue'||saved==='terracotta'||saved==='navy'?saved:'navy'
+    return saved==='green'||saved==='blue'||saved==='terracotta'||saved==='graphite'||saved==='sand'||saved==='mist'||saved==='navy'||saved==='olive'?saved:'graphite'
   })
   const [displayMode,setDisplayMode] = useState<DisplayMode>(()=>{
     const saved=localStorage.getItem('planner-display-mode')
@@ -95,32 +101,35 @@ export default function App() {
 
   useEffect(()=>{ saveData(data) },[data])
 
-  // Android APK schedules notifications in the operating system. This remains
-  // local to the phone and does not require the app or the internet to stay open.
+  // Android keeps local alarms outside the WebView. Re-check and rebuild the
+  // queue on launch, after edits, and whenever the user returns to the app.
+  // Android can revoke exact-alarm access and remove previously scheduled alarms.
   useEffect(()=>{
     let active=true
-    void inspectLocalReminderStatus().then(async status=>{
-      if(!active) return
-      setReminderStatus(status.message)
-      setReminderEnabled(status.enabled)
-      if(status.enabled){
-        const scheduled=await reconcileLocalTaskReminders(data.tasks)
-        if(active){setReminderStatus(scheduled.message);setReminderEnabled(scheduled.enabled)}
+    const refreshReminderQueue=async()=>{
+      try{
+        const status=await inspectLocalReminderStatus()
+        if(!active) return
+        setReminderStatus(status.message)
+        setReminderEnabled(status.enabled)
+        if(status.enabled){
+          const scheduled=await reconcileLocalTaskReminders(data.tasks)
+          if(active){setReminderStatus(scheduled.message);setReminderEnabled(scheduled.enabled)}
+        }
+      }catch(error){
+        if(active)setReminderStatus(error instanceof Error?error.message:'بررسی و زمان‌بندی اعلان‌ها ناموفق بود.')
       }
-    }).catch(error=>{if(active)setReminderStatus(error instanceof Error?error.message:'بررسی اعلان‌ها ناموفق بود.')})
-    return ()=>{active=false}
-  // On first launch only: data changes are handled by the effect below.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[])
-
-  useEffect(()=>{
-    let active=true
-    const timer=window.setTimeout(()=>{
-      void reconcileLocalTaskReminders(data.tasks).then(status=>{
-        if(active && status.supported && status.enabled){setReminderStatus(status.message);setReminderEnabled(true)}
-      }).catch(error=>{if(active)setReminderStatus(error instanceof Error?error.message:'زمان‌بندی اعلان‌ها ناموفق بود.')})
-    },350)
-    return ()=>{active=false;window.clearTimeout(timer)}
+    }
+    const onResume=()=>{if(document.visibilityState==='visible')void refreshReminderQueue()}
+    const initial=window.setTimeout(()=>void refreshReminderQueue(),250)
+    window.addEventListener('focus',onResume)
+    document.addEventListener('visibilitychange',onResume)
+    return ()=>{
+      active=false
+      window.clearTimeout(initial)
+      window.removeEventListener('focus',onResume)
+      document.removeEventListener('visibilitychange',onResume)
+    }
   },[data])
 
   useEffect(()=>{
@@ -134,7 +143,7 @@ export default function App() {
   },[palette,displayMode])
   useEffect(()=>{
     document.documentElement.style.colorScheme=effectiveMode
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',effectiveMode==='dark'?'#111827':palette==='green'?'#14532D':palette==='terracotta'?'#7C2D12':palette==='blue'?'#1E3A8A':'#172554')
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content',effectiveMode==='dark'?'#10131c':palette==='green'?'#14532D':palette==='terracotta'?'#7C2D12':palette==='blue'?'#1E3A8A':palette==='graphite'?'#343942':palette==='sand'?'#6D5545':palette==='mist'?'#3B536B':palette==='olive'?'#454936':'#172554')
   },[effectiveMode,palette])
   const activeTasks = data.tasks.filter(x=>!x.deleted)
   const activeClasses = data.classes.filter(x=>!x.deleted)
@@ -153,6 +162,7 @@ export default function App() {
   const sortedTasks = [...pending].sort((a,b)=>priorityRank[a.priority]-priorityRank[b.priority] || taskDueTimestamp(a.dueAt)-taskDueTimestamp(b.dueAt))
   const sortedDeadlines = [...activeDeadlines].sort((a,b)=>a.date.localeCompare(b.date))
   const upcoming = sortedDeadlines.filter(x=>remainingDays(x.date)>=0).slice(0,4)
+  const selectedDayClasses = activeClasses.filter(c=>c.day===selectedDay).sort((a,b)=>a.start.localeCompare(b.start))
 
   function updateTask(task:Task) { setData(d=>({...d,tasks:d.tasks.some(x=>x.id===task.id)?d.tasks.map(x=>x.id===task.id?task:x):[...d.tasks,task]})) }
   function updateClass(item:ClassEvent) { setData(d=>({...d,classes:d.classes.some(x=>x.id===item.id)?d.classes.map(x=>x.id===item.id?item:x):[...d.classes,item]})) }
@@ -252,8 +262,8 @@ export default function App() {
   async function testTaskReminder(){
     setReminderBusy(true)
     try{
-      await scheduleTestLocalNotification()
-      setReminderStatus('اعلان آزمایشی برای حدود ۱۰ ثانیه دیگر روی گوشی ثبت شد.')
+      const result=await scheduleTestLocalNotification()
+      setReminderStatus(result)
     }catch(error){
       setReminderStatus(error instanceof Error?error.message:'ثبت اعلان آزمایشی ناموفق بود.')
     }finally{setReminderBusy(false)}
@@ -261,7 +271,7 @@ export default function App() {
 
   function exportBackup() {
     const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'})
-    const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='planner-backup.json'; a.click(); URL.revokeObjectURL(url)
+    const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='rowal-backup.json'; a.click(); URL.revokeObjectURL(url)
   }
   function importBackup(file?:File) {
     if(!file) return
@@ -287,21 +297,21 @@ export default function App() {
   ]
   return <div className="app-shell" dir="rtl" data-palette={palette} data-theme={displayMode} data-color-mode={effectiveMode}>
     <aside className={`sidebar ${mobileMenu?'show':''}`}>
-      <div className="brand"><div className="brand-icon"><PlannerLogo/></div><div><b>پلنر</b><small>برنامه‌ریزی، یک‌جا</small></div><button className="mobile-close" onClick={()=>setMobileMenu(false)}><X/></button></div>
+      <div className="brand"><div className="brand-icon"><PlannerLogo/></div><div><b>{PRODUCT_NAME}</b><small>{PRODUCT_TAGLINE}</small></div><button className="mobile-close" onClick={()=>setMobileMenu(false)}><X/></button></div>
       <div className="side-label">فضای کاری</div>
-      <nav>{nav.map(n=><button key={n.id} className={`nav-item ${tab===n.id?'active':''}`} onClick={()=>{setTab(n.id);setMobileMenu(false)}}><n.icon size={19}/><span>{n.label}</span>{n.id==='tasks'&&pending.length>0&&<em>{pending.length}</em>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="sync-mini"><span className={`status-dot ${syncState.includes('انجام شد')?'online':''}`}></span><div><b>وضعیت همگام‌سازی</b><small>{(['همگام‌سازی دوطرفه با موفقیت انجام شد','اطلاعات با موفقیت در فضای ابری ذخیره شد','اطلاعات ابری دریافت شد'].includes(syncState))?'متصل':'محلی / آفلاین'}</small></div></div><p>نسخه ۱.۲.۰</p></div>
+      <nav>{nav.map(n=><button key={n.id} className={`nav-item ${tab===n.id?'active':''}`} onClick={()=>{setTab(n.id);setMobileMenu(false)}}><n.icon size={19}/><span>{n.label}</span>{n.id==='tasks'&&pending.length>0&&<em>{persianDigits(pending.length)}</em>}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="sync-mini"><span className={`status-dot ${syncState.includes('انجام شد')?'online':''}`}></span><div><b>وضعیت همگام‌سازی</b><small>{(['همگام‌سازی دوطرفه با موفقیت انجام شد','اطلاعات با موفقیت در فضای ابری ذخیره شد','اطلاعات ابری دریافت شد'].includes(syncState))?'متصل':'محلی / آفلاین'}</small></div></div><p>نسخه {PRODUCT_VERSION.replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]).replaceAll('.', '٫')}</p></div>
     </aside>
     <main className="main-area">
-      <header className="topbar"><button className="hamburger" onClick={()=>setMobileMenu(true)}><Menu/></button><div className="breadcrumb">پلنر <span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><span className="today-chip"><CalendarDays size={15}/>{todayLabel()}</span><button className="icon-btn" title="همگام‌سازی" onClick={()=>sync()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button><div className="avatar" aria-label="لوگوی پلنر"><PlannerLogo/></div></div></header>
+      <header className="topbar"><button className="hamburger" onClick={()=>setMobileMenu(true)}><Menu/></button><div className="breadcrumb">{PRODUCT_NAME} <span>/</span> {nav.find(n=>n.id===tab)?.label}</div><div className="top-actions"><span className="today-chip"><CalendarDays size={15}/>{todayLabel()}</span><button className="icon-btn" title="همگام‌سازی" onClick={()=>sync()} disabled={busy}><RefreshCw size={17} className={busy?'spin':''}/></button><div className="avatar" aria-label={`لوگوی ${PRODUCT_NAME}`}><PlannerLogo/></div></div></header>
       <div className="page-content">
         {tab==='overview'&&<section>
-          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png?v=6" alt="نشان پلنر؛ وظیفه انجام‌شده" /></div></div>
+          <div className="welcome"><div><div className="eyebrow"><Sparkles size={14}/> برنامه‌ریزی بهتر، روزهای پربازده‌تر</div><h1>سلام، آماده‌ای امروز رو بسازی؟</h1><p>اینجا همه برنامه‌ها، وظایف و موعدهای مهمت یک‌جا جمع شده‌اند.</p></div><div className="welcome-art"><img className="welcome-logo-image" src="./planner-logo.png?v=7" alt={`نشان ${PRODUCT_NAME}؛ وظیفه انجام‌شده`} /></div></div>
           <div className="stats-grid">
             <Stat icon={<BookOpen/>} label="برنامه‌های هفتگی" value={activeClasses.length} tone="violet" hint="کلاس و فعالیت ثابت"/>
-            <Stat icon={<ListTodo/>} label="کارهای باقی‌مانده" value={pending.length} tone="blue" hint={`${activeTasks.filter(x=>x.done).length} کار تکمیل‌شده`}/>
+            <Stat icon={<ListTodo/>} label="کارهای باقی‌مانده" value={pending.length} tone="blue" hint={`${persianDigits(activeTasks.filter(x=>x.done).length)} کار تکمیل‌شده`}/>
             <Stat icon={<CalendarClock/>} label="امتحان و رویداد آینده" value={upcoming.length} tone="orange" hint="نزدیک‌ترین موعدها"/>
-            <Stat icon={<CheckCircle2/>} label="درصد انجام کارها" value={`${activeTasks.length?Math.round(activeTasks.filter(x=>x.done).length/activeTasks.length*100):0}%`} tone="green" hint="عملکرد وظایف ثبت‌شده"/>
+            <Stat icon={<CheckCircle2/>} label="درصد انجام کارها" value={`${persianDigits(activeTasks.length?Math.round(activeTasks.filter(x=>x.done).length/activeTasks.length*100):0)}٪`} tone="green" hint="عملکرد وظایف ثبت‌شده"/>
           </div>
           <div className="dashboard-grid">
             <div className="panel"><div className="panel-head"><div><h2>کارهای مهم پیش رو</h2><p>بر اساس اولویت مرتب شده‌اند</p></div><button className="text-link" onClick={()=>setTab('tasks')}>مشاهده همه</button></div>
@@ -311,33 +321,35 @@ export default function App() {
               {upcoming.length?<div className="deadline-list">{upcoming.map(d=><DeadlineRow key={d.id} item={d}/>)}</div>:<Empty icon={<CalendarClock/>} title="رویدادی ثبت نشده" desc="امتحان یا ددلاین بعدی‌ات را ثبت کن." action={()=>open('deadline')}/>}
             </div>
           </div>
-          <div className="panel week-preview"><div className="panel-head"><div><h2>برنامه هفتگی تو</h2><p>نمای سریع برنامه‌های ثابت</p></div><button className="text-link" onClick={()=>setTab('week')}>مدیریت برنامه</button></div><div className="mini-days">{days.map((day,i)=><div className="mini-day" key={day}><b>{day}</b><span>{activeClasses.filter(c=>c.day===i).length} برنامه</span><div className="mini-dots">{activeClasses.filter(c=>c.day===i).slice(0,4).map(c=><i key={c.id} style={{background:c.color}}/>)}</div></div>)}</div></div>
+          <div className="panel week-preview"><div className="panel-head"><div><h2>برنامه هفتگی تو</h2><p>نمای سریع برنامه‌های ثابت</p></div><button className="text-link" onClick={()=>setTab('week')}>مدیریت برنامه</button></div><div className="mini-days">{days.map((day,i)=><div className="mini-day" key={day}><b>{day}</b><span>{persianDigits(activeClasses.filter(c=>c.day===i).length)} برنامه</span><div className="mini-dots">{activeClasses.filter(c=>c.day===i).slice(0,4).map(c=><i key={c.id} style={{background:c.color}}/>)}</div></div>)}</div></div>
         </section>}
-        {tab==='week'&&<section><PageTitle title="برنامه هفتگی" desc="کلاس‌ها و فعالیت‌های تکرارشونده‌ات را در روز و ساعت مشخص ثبت کن." action="افزودن برنامه" onAction={()=>open('class')}/><div className="week-grid">{days.map((day,i)=><div className="day-column" key={day}><div className="day-heading">{day}<span>{activeClasses.filter(c=>c.day===i).length}</span></div>{activeClasses.filter(c=>c.day===i).sort((a,b)=>a.start.localeCompare(b.start)).map(c=><div className="class-card" key={c.id} style={{'--event-color':c.color} as CSSProperties}><div className="class-time">{c.start} – {c.end}</div><b>{c.title}</b>{c.location&&<small><MapPin size={12}/>{c.location}</small>}<div className="card-actions"><button onClick={()=>open('class',c)} title="ویرایش"><Pencil size={13}/></button><button onClick={()=>remove('class',c.id)} title="حذف"><Trash2 size={13}/></button></div></div>)}<button className="add-inline" onClick={()=>open('class',{day:i})}><Plus size={14}/> افزودن</button></div>)}</div><p className="hint-line">نکته: هر برنامه هفتگی به‌صورت تکرارشونده در همان روز نمایش داده می‌شود. برای جلسه یا همایش یک‌باره از بخش «امتحانات و رویدادها» استفاده کن.</p></section>}
-        {tab==='tasks'&&<section><PageTitle title="کارها و وظایف" desc="اولویت بده تا مهم‌ترین کارها همیشه بالاتر دیده شوند." action="افزودن وظیفه" onAction={()=>open('task')}/><div className="priority-summary"><span className="p-urgent">● فوری: {pending.filter(t=>t.priority==='urgent').length}</span><span className="p-important">● مهم: {pending.filter(t=>t.priority==='important').length}</span><span className="p-normal">● عادی: {pending.filter(t=>t.priority==='normal').length}</span></div><div className="panel"><div className="panel-head"><div><h2>فهرست وظایف</h2><p>ترتیب نمایش: فوری، مهم، عادی</p></div><span className="count-pill">{pending.length} باقی‌مانده</span></div>{sortedTasks.length?<div className="task-list">{sortedTasks.map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>open('task',t)} onDelete={()=>remove('task',t.id)}/>)}</div>:<Empty icon={<CheckCircle2/>} title="همه کارها انجام شده‌اند" desc="برای شروع، یک وظیفه جدید اضافه کن." action={()=>open('task')}/>}</div>{activeTasks.some(t=>t.done)&&<div className="panel completed-panel"><h3>کارهای انجام‌شده</h3>{activeTasks.filter(t=>t.done).map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>open('task',t)} onDelete={()=>remove('task',t.id)}/>)}</div>}</section>}
-        {tab==='deadlines'&&<section><PageTitle title="امتحانات، ددلاین‌ها و رویدادها" desc="تاریخ‌ها را ثبت کن؛ فهرست به‌صورت خودکار بر اساس نزدیک‌ترین موعد مرتب می‌شود." action="ثبت رویداد جدید" onAction={()=>open('deadline')}/><div className="deadline-banner"><div className="banner-icon"><CalendarClock size={27}/></div><div><b>هیچ موعد مهمی را از دست نده</b><p>روزهای باقی‌مانده برای هر مورد به‌صورت خودکار محاسبه می‌شود.</p></div></div><div className="panel"><div className="panel-head"><div><h2>تقویم موعدها</h2><p>از نزدیک‌ترین تاریخ تا دورترین تاریخ</p></div><span className="count-pill">{activeDeadlines.length} مورد</span></div>{sortedDeadlines.length?<div className="deadline-table">{sortedDeadlines.map(d=><div className="deadline-table-row" key={d.id}><div className={`kind-icon ${d.kind}`}><CalendarClock size={19}/></div><div className="deadline-info"><b>{d.title}</b><span>{kindText[d.kind]} · {formatDate(d.date)} {d.time&&`· ${d.time}`}</span>{d.notes&&<small>{d.notes}</small>}</div><div className={`remaining ${remainingDays(d.date)<0?'past':remainingDays(d.date)===0?'today':''}`}>{remainingDays(d.date)<0?`${Math.abs(remainingDays(d.date))} روز گذشته`:remainingDays(d.date)===0?'امروز':`${remainingDays(d.date)} روز مانده`}</div><div className="row-actions"><button onClick={()=>open('deadline',d)}><Pencil size={15}/></button><button onClick={()=>remove('deadline',d.id)}><Trash2 size={15}/></button></div></div>)}</div>:<Empty icon={<CalendarClock/>} title="هنوز موعدی ثبت نکرده‌ای" desc="تاریخ امتحان یا ددلاین بعدی را اضافه کن." action={()=>open('deadline')}/>}</div></section>}
-        {tab==='settings'&&<section><PageTitle title="تنظیمات پلنر" desc="ظاهر برنامه را مطابق سلیقه‌ات تنظیم کن و اطلاعاتت را بین دستگاه‌ها همگام نگه دار."/><div className="panel appearance-panel"><div className="settings-title"><Sparkles size={21}/><div><h2>ظاهر برنامه</h2><p>رنگ‌ها و شیوه نمایش را هر زمان خواستی تغییر بده.</p></div></div><div className="appearance-group"><div className="appearance-copy"><b>حالت نمایش</b><small>روشن، تاریک یا هماهنگ با دستگاه</small></div><div className="mode-options">{([{id:'light' as DisplayMode,label:'روشن',icon:Sun},{id:'dark' as DisplayMode,label:'تاریک',icon:Moon},{id:'system' as DisplayMode,label:'خودکار',icon:Monitor}] ).map(option=><button type="button" key={option.id} className={`mode-option ${displayMode===option.id?'selected':''}`} aria-pressed={displayMode===option.id} onClick={()=>setDisplayMode(option.id)}><option.icon size={16}/>{option.label}</button>)}</div></div><div className="appearance-group palette-group"><div className="appearance-copy"><b>ترکیب رنگی</b><small>یکی از چهار پوسته رنگی را انتخاب کن</small></div><div className="palette-options">{paletteOptions.map(option=><button type="button" key={option.id} className={`palette-option ${palette===option.id?'selected':''}`} aria-pressed={palette===option.id} onClick={()=>setPalette(option.id)}><span className="palette-swatches">{option.swatches.map((swatch,index)=><i key={index} style={{background:swatch}}/>)}</span><span>{option.label}</span>{palette===option.id&&<Check size={15}/>}</button>)}</div></div><div className="appearance-preview"><span className="preview-dot"/><span>پیش‌نمایش انتخاب فعلی</span><b>{paletteOptions.find(option=>option.id===palette)?.label}</b><small>{displayMode==='system'?'هماهنگ با تنظیمات دستگاه':displayMode==='dark'?'حالت تاریک':'حالت روشن'}</small></div></div><div className="panel local-reminders-panel"><div className="settings-title"><BellRing size={21}/><div><h2>یادآوری آفلاین وظایف</h2><p>اعلان‌ها روی خود گوشی زمان‌بندی می‌شوند؛ برای نمایش در زمان مقرر به اینترنت یا بازبودن برنامه نیاز ندارند.</p></div></div><div className="notice"><AlertCircle size={17}/><span>این قابلیت فقط در نسخه اندرویدی APK فعال است. پس از نصب برنامه و دادن مجوز اعلان و «آلارم‌ها و یادآورها»، برای هر وظیفه دارای مهلت، یادآوری‌های ۲۴، ۱۲، ۶ و ۲ ساعت قبل روی گوشی ثبت می‌شوند. اگر وظیفه را انجام بدهی، حذف کنی یا مهلتش را تغییر بدهی، زمان‌بندی اعلان‌ها به‌روزرسانی می‌شود.</span></div><div className="sync-status"><span className={`status-dot ${reminderEnabled?'online':''}`}></span>{reminderStatus}</div><div className="button-row"><button className="btn-primary" disabled={reminderBusy} onClick={activateTaskReminders}><BellRing size={16}/>{reminderBusy?'در حال بررسی…':'فعال‌سازی اعلان‌های گوشی'}</button><button className="btn-secondary" disabled={reminderBusy||!reminderEnabled} onClick={testTaskReminder}>اعلان آزمایشی ۱۰ ثانیه‌ای</button></div></div><div className="settings-grid"><div className="panel"><div className="settings-title"><Cloud size={21}/><div><h2>اتصال ابری</h2><p>اطلاعات گوشی و لپ‌تاپ در یک فضای مشترک نگهداری می‌شود.</p></div></div><label className="field-label">نشانی Web app در Google Apps Script</label><input className="field" dir="ltr" value={syncUrl} onChange={e=>setSyncUrl(e.target.value)} placeholder="https://script.google.com/macros/s/.../exec"/><label className="field-label">کد محرمانه همگام‌سازی</label><input className="field" type="password" autoComplete="new-password" value={syncPin} onChange={e=>setSyncPin(e.target.value)} placeholder="همان کد را در هر دو دستگاه وارد کن"/><div className="sync-status"><span className="status-dot"></span>{syncState}</div><div className="button-row"><button className="btn-primary" disabled={busy} onClick={()=>sync('both')}><RefreshCw size={16}/> همگام‌سازی دوطرفه</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('push')}>ارسال به ابر</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('pull')}>دریافت از ابر</button></div><div className="notice"><AlertCircle size={17}/><span>سایت روی همین GitHub Pages باقی می‌ماند. فقط یک‌بار Google Apps Script را طبق راهنما Deploy کن؛ سپس نشانی /exec و یک PIN محرمانه را در هر دو دستگاه وارد کن. پس از اولین اتصال، تغییرات به‌صورت خودکار پس از ویرایش، هنگام بازگشت به برنامه و هر ۶۰ ثانیه همگام می‌شوند. اطلاعات در Google Sheets حساب خودت ذخیره می‌شود.</span></div></div><div className="panel"><div className="settings-title"><Download size={21}/><div><h2>پشتیبان‌گیری و انتقال</h2><p>یک نسخه از تمام اطلاعاتت ذخیره یا بازیابی کن.</p></div></div><div className="backup-card"><Download/><div><b>خروجی گرفتن از اطلاعات</b><small>ذخیره فایل JSON شامل برنامه‌ها، وظایف و رویدادها</small></div><button className="btn-secondary" onClick={exportBackup}>دریافت نسخه پشتیبان</button></div><div className="backup-card"><Upload/><div><b>بازیابی اطلاعات</b><small>واردکردن فایل پشتیبانی که قبلاً گرفته‌ای</small></div><label className="btn-secondary upload-label">انتخاب فایل<input type="file" accept=".json,application/json" onChange={e=>{importBackup(e.target.files?.[0]);e.currentTarget.value=''}}/></label></div><div className="notice"><AlertCircle size={17}/><span>پاک‌کردن داده‌های مرورگر ممکن است اطلاعات محلی را حذف کند. قبل از آن نسخه پشتیبان بگیر یا همگام‌سازی ابری را انجام بده.</span></div></div></div></section>}
+        {tab==='week'&&<section><PageTitle title="برنامه هفتگی" desc="کلاس‌ها و فعالیت‌های تکرارشونده‌ات را در روز و ساعت مشخص ثبت کن." action="افزودن برنامه" onAction={()=>open('class')}/><div className="mobile-day-strip" role="tablist" aria-label="انتخاب روز هفته">{days.map((day,i)=><button type="button" role="tab" aria-selected={selectedDay===i} className={selectedDay===i?'active':''} key={day} onClick={()=>setSelectedDay(i)}><span>{day.slice(0,2)}</span><b>{persianDigits(activeClasses.filter(c=>c.day===i).length)}</b></button>)}</div><div className="mobile-agenda"><div className="agenda-heading"><div><b>{days[selectedDay]}</b><span>برنامه‌های این روز</span></div><button className="btn-secondary" onClick={()=>open('class',{day:selectedDay})}><Plus size={15}/> افزودن</button></div>{selectedDayClasses.length?selectedDayClasses.map(c=><div className="agenda-card" key={c.id} style={{'--event-color':c.color} as CSSProperties}><div className="agenda-time"><b>{formatPersianTime(c.start)}</b><span>{formatPersianTime(c.end)}</span></div><div className="agenda-card-main"><strong>{c.title}</strong>{c.location&&<small><MapPin size={13}/>{c.location}</small>}</div><div className="row-actions"><button onClick={()=>open('class',c)} aria-label="ویرایش برنامه"><Pencil size={15}/></button><button onClick={()=>remove('class',c.id)} aria-label="حذف برنامه"><Trash2 size={15}/></button></div></div>):<Empty icon={<CalendarDays/>} title="برای این روز برنامه‌ای ثبت نشده" desc="کلاس یا فعالیت این روز را اضافه کن." action={()=>open('class',{day:selectedDay})}/>}</div><div className="week-grid">{days.map((day,i)=><div className="day-column" key={day}><div className="day-heading">{day}<span>{persianDigits(activeClasses.filter(c=>c.day===i).length)}</span></div>{activeClasses.filter(c=>c.day===i).sort((a,b)=>a.start.localeCompare(b.start)).map(c=><div className="class-card" key={c.id} style={{'--event-color':c.color} as CSSProperties}><div className="class-time">{formatPersianTime(c.start)} – {formatPersianTime(c.end)}</div><b>{c.title}</b>{c.location&&<small><MapPin size={12}/>{c.location}</small>}<div className="card-actions"><button onClick={()=>open('class',c)} title="ویرایش"><Pencil size={13}/></button><button onClick={()=>remove('class',c.id)} title="حذف"><Trash2 size={13}/></button></div></div>)}<button className="add-inline" onClick={()=>open('class',{day:i})}><Plus size={14}/> افزودن</button></div>)}</div><p className="hint-line">نکته: هر برنامه هفتگی به‌صورت تکرارشونده در همان روز نمایش داده می‌شود. برای جلسه یا همایش یک‌باره از بخش «امتحانات و رویدادها» استفاده کن.</p></section>}
+        {tab==='tasks'&&<section><PageTitle title="کارها و وظایف" desc="اولویت بده تا مهم‌ترین کارها همیشه بالاتر دیده شوند." action="افزودن وظیفه" onAction={()=>open('task')}/><div className="priority-summary"><span className="p-urgent">● فوری: {persianDigits(pending.filter(t=>t.priority==='urgent').length)}</span><span className="p-important">● مهم: {persianDigits(pending.filter(t=>t.priority==='important').length)}</span><span className="p-normal">● عادی: {persianDigits(pending.filter(t=>t.priority==='normal').length)}</span></div><div className="panel"><div className="panel-head"><div><h2>فهرست وظایف</h2><p>ترتیب نمایش: فوری، مهم، عادی</p></div><span className="count-pill">{persianDigits(pending.length)} باقی‌مانده</span></div>{sortedTasks.length?<div className="task-list">{sortedTasks.map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>open('task',t)} onDelete={()=>remove('task',t.id)}/>)}</div>:<Empty icon={<CheckCircle2/>} title="همه کارها انجام شده‌اند" desc="برای شروع، یک وظیفه جدید اضافه کن." action={()=>open('task')}/>}</div>{activeTasks.some(t=>t.done)&&<div className="panel completed-panel"><h3>کارهای انجام‌شده</h3>{activeTasks.filter(t=>t.done).map(t=><TaskRow key={t.id} task={t} onToggle={()=>toggleTask(t)} onEdit={()=>open('task',t)} onDelete={()=>remove('task',t.id)}/>)}</div>}</section>}
+        {tab==='deadlines'&&<section><PageTitle title="امتحانات، ددلاین‌ها و رویدادها" desc="تاریخ‌ها را ثبت کن؛ فهرست به‌صورت خودکار بر اساس نزدیک‌ترین موعد مرتب می‌شود." action="ثبت رویداد جدید" onAction={()=>open('deadline')}/><div className="deadline-banner"><div className="banner-icon"><CalendarClock size={27}/></div><div><b>هیچ موعد مهمی را از دست نده</b><p>روزهای باقی‌مانده برای هر مورد به‌صورت خودکار محاسبه می‌شود.</p></div></div><div className="panel"><div className="panel-head"><div><h2>تقویم موعدها</h2><p>از نزدیک‌ترین تاریخ تا دورترین تاریخ</p></div><span className="count-pill">{persianDigits(activeDeadlines.length)} مورد</span></div>{sortedDeadlines.length?<div className="deadline-table">{sortedDeadlines.map(d=><div className="deadline-table-row" key={d.id}><div className={`kind-icon ${d.kind}`}><CalendarClock size={19}/></div><div className="deadline-info"><b>{d.title}</b><span>{kindText[d.kind]} · {formatDate(d.date)} {d.time&&`· ${formatPersianTime(d.time)}`}</span>{d.notes&&<small>{d.notes}</small>}</div><div className={`remaining ${remainingDays(d.date)<0?'past':remainingDays(d.date)===0?'today':''}`}>{remainingDays(d.date)<0?`${persianDigits(Math.abs(remainingDays(d.date)))} روز گذشته`:remainingDays(d.date)===0?'امروز':`${persianDigits(remainingDays(d.date))} روز مانده`}</div><div className="row-actions"><button onClick={()=>open('deadline',d)}><Pencil size={15}/></button><button onClick={()=>remove('deadline',d.id)}><Trash2 size={15}/></button></div></div>)}</div>:<Empty icon={<CalendarClock/>} title="هنوز موعدی ثبت نکرده‌ای" desc="تاریخ امتحان یا ددلاین بعدی را اضافه کن." action={()=>open('deadline')}/>}</div></section>}
+        {tab==='settings'&&<section><PageTitle title={`تنظیمات ${PRODUCT_NAME}`} desc="ظاهر برنامه را مطابق سلیقه‌ات تنظیم کن و اطلاعاتت را بین دستگاه‌ها همگام نگه دار."/><div className="panel appearance-panel"><div className="settings-title"><Sparkles size={21}/><div><h2>ظاهر برنامه</h2><p>رنگ‌ها و شیوه نمایش را هر زمان خواستی تغییر بده.</p></div></div><div className="appearance-group"><div className="appearance-copy"><b>حالت نمایش</b><small>روشن، تاریک یا هماهنگ با دستگاه</small></div><div className="mode-options">{([{id:'light' as DisplayMode,label:'روشن',icon:Sun},{id:'dark' as DisplayMode,label:'تاریک',icon:Moon},{id:'system' as DisplayMode,label:'خودکار',icon:Monitor}] ).map(option=><button type="button" key={option.id} className={`mode-option ${displayMode===option.id?'selected':''}`} aria-pressed={displayMode===option.id} onClick={()=>setDisplayMode(option.id)}><option.icon size={16}/>{option.label}</button>)}</div></div><div className="appearance-group palette-group"><div className="appearance-copy"><b>ترکیب رنگی</b><small>چهار ترکیب رنگی زنده و چهار ترکیب خنثی</small></div><div className="palette-options">{paletteOptions.map(option=><button type="button" key={option.id} className={`palette-option ${palette===option.id?'selected':''}`} aria-pressed={palette===option.id} onClick={()=>setPalette(option.id)}><span className="palette-swatches">{option.swatches.map((swatch,index)=><i key={index} style={{background:swatch}}/>)}</span><span>{option.label}</span>{palette===option.id&&<Check size={15}/>}</button>)}</div></div><div className="appearance-preview"><span className="preview-dot"/><span>پیش‌نمایش انتخاب فعلی</span><b>{paletteOptions.find(option=>option.id===palette)?.label}</b><small>{displayMode==='system'?'هماهنگ با تنظیمات دستگاه':displayMode==='dark'?'حالت تاریک':'حالت روشن'}</small></div></div><div className="panel local-reminders-panel"><div className="settings-title"><BellRing size={21}/><div><h2>یادآوری آفلاین وظایف</h2><p>اعلان‌ها روی خود گوشی زمان‌بندی می‌شوند؛ برای نمایش در زمان مقرر به اینترنت یا بازبودن برنامه نیاز ندارند.</p></div></div><div className="notice"><AlertCircle size={17}/><span>این قابلیت فقط در نسخه اندرویدی APK فعال است. پس از نصب برنامه، مجوز اعلان و «آلارم‌ها و یادآورها» را فعال کن و مطمئن شو کانال «یادآوری مهلت وظایف» در تنظیمات Android مسدود نیست. برای هر وظیفه دارای مهلت، یادآوری‌های ۲۴، ۱۲، ۶ و ۲ ساعت قبل روی گوشی ثبت می‌شوند. با انجام، حذف یا تغییر مهلت وظیفه، زمان‌بندی اعلان‌ها دوباره ساخته می‌شود.</span></div><div className="sync-status"><span className={`status-dot ${reminderEnabled?'online':''}`}></span>{reminderStatus}</div><div className="button-row"><button className="btn-primary" disabled={reminderBusy} onClick={activateTaskReminders}><BellRing size={16}/>{reminderBusy?'در حال بررسی…':'فعال‌سازی اعلان‌های گوشی'}</button><button className="btn-secondary" disabled={reminderBusy||!reminderEnabled} onClick={testTaskReminder}>اعلان آزمایشی ۱۰ ثانیه‌ای</button></div></div><div className="settings-grid"><div className="panel"><div className="settings-title"><Cloud size={21}/><div><h2>اتصال ابری</h2><p>اطلاعات گوشی و لپ‌تاپ در یک فضای مشترک نگهداری می‌شود.</p></div></div><label className="field-label">نشانی Web app در Google Apps Script</label><input className="field" dir="ltr" value={syncUrl} onChange={e=>setSyncUrl(e.target.value)} placeholder="https://script.google.com/macros/s/.../exec"/><label className="field-label">کد محرمانه همگام‌سازی</label><input className="field" type="password" autoComplete="new-password" value={syncPin} onChange={e=>setSyncPin(e.target.value)} placeholder="همان کد را در هر دو دستگاه وارد کن"/><div className="sync-status"><span className="status-dot"></span>{syncState}</div><div className="button-row"><button className="btn-primary" disabled={busy} onClick={()=>sync('both')}><RefreshCw size={16}/> همگام‌سازی دوطرفه</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('push')}>ارسال به ابر</button><button className="btn-secondary" disabled={busy} onClick={()=>sync('pull')}>دریافت از ابر</button></div><div className="notice"><AlertCircle size={17}/><span>سایت روی همین GitHub Pages باقی می‌ماند. فقط یک‌بار Google Apps Script را طبق راهنما Deploy کن؛ سپس نشانی /exec و یک PIN محرمانه را در هر دو دستگاه وارد کن. پس از اولین اتصال، تغییرات به‌صورت خودکار پس از ویرایش، هنگام بازگشت به برنامه و هر ۶۰ ثانیه همگام می‌شوند. اطلاعات در Google Sheets حساب خودت ذخیره می‌شود.</span></div></div><div className="panel"><div className="settings-title"><Download size={21}/><div><h2>پشتیبان‌گیری و انتقال</h2><p>یک نسخه از تمام اطلاعاتت ذخیره یا بازیابی کن.</p></div></div><div className="backup-card"><Download/><div><b>خروجی گرفتن از اطلاعات</b><small>ذخیره فایل JSON شامل برنامه‌ها، وظایف و رویدادها</small></div><button className="btn-secondary" onClick={exportBackup}>دریافت نسخه پشتیبان</button></div><div className="backup-card"><Upload/><div><b>بازیابی اطلاعات</b><small>واردکردن فایل پشتیبانی که قبلاً گرفته‌ای</small></div><label className="btn-secondary upload-label">انتخاب فایل<input type="file" accept=".json,application/json" onChange={e=>{importBackup(e.target.files?.[0]);e.currentTarget.value=''}}/></label></div><div className="notice"><AlertCircle size={17}/><span>پاک‌کردن داده‌های مرورگر ممکن است اطلاعات محلی را حذف کند. قبل از آن نسخه پشتیبان بگیر یا همگام‌سازی ابری را انجام بده.</span></div></div></div></section>}
       </div>
     </main>
+    <button className="mobile-quick-add" type="button" aria-label="افزودن مورد جدید" onClick={()=>open(tab==='week'?'class':tab==='deadlines'?'deadline':'task')}><Plus size={24}/></button>
+    <nav className="mobile-bottom-nav" aria-label="ناوبری اصلی">{[{id:'overview' as Tab,label:'خانه',icon:Home},{id:'week' as Tab,label:'برنامه',icon:CalendarDays},{id:'tasks' as Tab,label:'وظایف',icon:ListTodo},{id:'deadlines' as Tab,label:'موعدها',icon:CalendarClock},{id:'settings' as Tab,label:'بیشتر',icon:MoreHorizontal}].map(n=><button type="button" key={n.id} className={tab===n.id?'active':''} onClick={()=>setTab(n.id)} aria-current={tab===n.id?'page':undefined}><n.icon size={19}/><span>{n.label}</span></button>)}</nav>
     {modal&&<EditorModal type={modal} initial={editing} onClose={()=>setModal('')} onSave={(v:any)=>{if(modal==='task')updateTask(v);if(modal==='class')updateClass(v);if(modal==='deadline')updateDeadline(v);setModal('')}}/>}
   </div>
 }
 
-function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png?v=6" alt="لوگوی پلنر"/>}
+function PlannerLogo(){return <img className="planner-logo" src="./planner-logo.png?v=7" alt={`لوگوی ${PRODUCT_NAME}`}/>}
 
-function Stat({icon,label,value,tone,hint}:{icon:ReactNode;label:string;value:string|number;tone:string;hint:string}) {return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-copy"><span>{label}</span><strong>{value}</strong><small>{hint}</small></div></div>}
+function Stat({icon,label,value,tone,hint}:{icon:ReactNode;label:string;value:string|number;tone:string;hint:string}) {return <div className="stat-card"><div className={`stat-icon ${tone}`}>{icon}</div><div className="stat-copy"><span>{label}</span><strong>{typeof value==='number'?persianDigits(value):value}</strong><small>{hint}</small></div></div>}
 function PageTitle({title,desc,action,onAction}:{title:string;desc:string;action?:string;onAction?:()=>void}){return <div className="page-title"><div><h1>{title}</h1><p>{desc}</p></div>{action&&<button className="btn-primary" onClick={onAction}><Plus size={17}/>{action}</button>}</div>}
 function Empty({icon,title,desc,action}:{icon:ReactNode;title:string;desc:string;action:()=>void}){return <div className="empty-state"><div>{icon}</div><b>{title}</b><p>{desc}</p><button className="btn-secondary" onClick={action}><Plus size={15}/> افزودن مورد جدید</button></div>}
-function TaskRow({task,onToggle,onEdit,onDelete}:{task:Task;onToggle:()=>void;onEdit:()=>void;onDelete:()=>void}){return <div className={`task-row ${task.done?'is-done':''}`}><button className="check-button" onClick={onToggle}>{task.done?<CheckCircle2 size={21}/>:<Circle size={21}/>}</button><div className="task-main"><b>{task.title}</b>{task.due&&<small><Clock3 size={12}/>{task.dueDisplay||`${formatDate(task.due)} · ${task.dueTime||'۲۳:۵۹'}`}</small>}</div><span className={`priority-badge ${task.priority}`}>{priorityText[task.priority]}</span><div className="row-actions"><button onClick={onEdit} title="ویرایش"><Pencil size={15}/></button><button onClick={onDelete} title="حذف"><Trash2 size={15}/></button></div></div>}
-function DeadlineRow({item}:{item:Deadline}){const n=remainingDays(item.date);return <div className="deadline-row"><div className={`kind-icon ${item.kind}`}><CalendarClock size={18}/></div><div className="deadline-info"><b>{item.title}</b><small>{kindText[item.kind]} · {formatDate(item.date)}</small></div><span className={`remaining ${n===0?'today':''}`}>{n<0?'گذشته':n===0?'امروز':`${n} روز`}</span></div>}
-function JalaliDatePicker({value,onChange,required=false,placeholder='انتخاب تاریخ شمسی'}:{value:string;onChange:(value:string)=>void;required?:boolean;placeholder?:string}){
-  const initialParts=value?gregorianToJalali(value):gregorianToJalali(todayISO())
+function TaskRow({task,onToggle,onEdit,onDelete}:{task:Task;onToggle:()=>void;onEdit:()=>void;onDelete:()=>void}){return <div className={`task-row ${task.done?'is-done':''}`}><button className="check-button" onClick={onToggle}>{task.done?<CheckCircle2 size={21}/>:<Circle size={21}/>}</button><div className="task-main"><b>{task.title}</b>{task.due&&<small><Clock3 size={12}/>{task.dueDisplay||`${formatDate(task.due)} · ${formatPersianTime(task.dueTime||'23:59')}`}</small>}</div><span className={`priority-badge ${task.priority}`}>{priorityText[task.priority]}</span><div className="row-actions"><button onClick={onEdit} title="ویرایش"><Pencil size={15}/></button><button onClick={onDelete} title="حذف"><Trash2 size={15}/></button></div></div>}
+function DeadlineRow({item}:{item:Deadline}){const n=remainingDays(item.date);return <div className="deadline-row"><div className={`kind-icon ${item.kind}`}><CalendarClock size={18}/></div><div className="deadline-info"><b>{item.title}</b><small>{kindText[item.kind]} · {formatDate(item.date)}</small></div><span className={`remaining ${n===0?'today':''}`}>{n<0?'گذشته':n===0?'امروز':`${persianDigits(n)} روز`}</span></div>}
+function PersianDatePicker({value,onChange,required=false,placeholder='انتخاب تاریخ شمسی'}:{value:string;onChange:(value:string)=>void;required?:boolean;placeholder?:string}){
+  const initialParts=value?gregorianToPersian(value):gregorianToPersian(todayISO())
   const [open,setOpen]=useState(false)
   const [view,setView]=useState({jy:initialParts.jy,jm:initialParts.jm})
-  const selected=value?gregorianToJalali(value):null
-  const today=gregorianToJalali(todayISO())
-  const offset=jalaliMonthStartWeekday(view.jy,view.jm)
-  const monthLength=jalaliMonthLength(view.jy,view.jm)
+  const selected=value?gregorianToPersian(value):null
+  const today=gregorianToPersian(todayISO())
+  const offset=persianMonthStartWeekday(view.jy,view.jm)
+  const monthLength=persianMonthLength(view.jy,view.jm)
   const cells=Array.from({length:offset+monthLength},(_,index)=>index<offset?null:index-offset+1)
   function changeMonth(delta:number){
     let jy=view.jy, jm=view.jm+delta
@@ -345,26 +357,26 @@ function JalaliDatePicker({value,onChange,required=false,placeholder='انتخا
     if(jm>12){jm=1;jy+=1}
     setView({jy,jm})
   }
-  function choose(day:number){onChange(jalaliToGregorian(view.jy,view.jm,day));setOpen(false)}
+  function choose(day:number){onChange(persianToGregorian(view.jy,view.jm,day));setOpen(false)}
   function showPicker(){
-    const parts=value?gregorianToJalali(value):gregorianToJalali(todayISO())
+    const parts=value?gregorianToPersian(value):gregorianToPersian(todayISO())
     setView({jy:parts.jy,jm:parts.jm})
     setOpen(value=>!value)
   }
-  return <div className="jalali-picker">
-    <div className="jalali-picker-input-wrap">
-      <input className="field jalali-picker-input" type="text" value={value?formatJalaliInput(value):''} placeholder={placeholder} readOnly required={required} onClick={showPicker} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showPicker()}}} aria-haspopup="dialog" aria-expanded={open}/>
-      <button className="jalali-picker-trigger" type="button" onClick={showPicker} aria-label="باز کردن تقویم شمسی"><CalendarDays size={17}/></button>
+  return <div className="persian-picker">
+    <div className="persian-picker-input-wrap">
+      <input className="field persian-picker-input" type="text" value={value?formatPersianInput(value):''} placeholder={placeholder} readOnly required={required} onClick={showPicker} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();showPicker()}}} aria-haspopup="dialog" aria-expanded={open}/>
+      <button className="persian-picker-trigger" type="button" onClick={showPicker} aria-label="باز کردن تقویم شمسی"><CalendarDays size={17}/></button>
     </div>
-    {open&&<div className="jalali-calendar" role="dialog" aria-label="تقویم شمسی">
-      <div className="jalali-calendar-head">
-        <button type="button" className="jalali-month-nav" onClick={()=>changeMonth(-1)} aria-label="ماه قبل">‹</button>
-        <strong>{jalaliMonthName(view.jm)} {persianDigits(view.jy)}</strong>
-        <button type="button" className="jalali-month-nav" onClick={()=>changeMonth(1)} aria-label="ماه بعد">›</button>
+    {open&&<div className="persian-calendar" role="dialog" aria-label="تقویم شمسی">
+      <div className="persian-calendar-head">
+        <button type="button" className="persian-month-nav" onClick={()=>changeMonth(-1)} aria-label="ماه قبل">‹</button>
+        <strong>{persianMonthName(view.jm)} {persianDigits(view.jy)}</strong>
+        <button type="button" className="persian-month-nav" onClick={()=>changeMonth(1)} aria-label="ماه بعد">›</button>
       </div>
-      <div className="jalali-calendar-grid jalali-weekdays">{persianWeekdays.map((day,index)=><span key={day} title={day}>{['ش','ی','د','س','چ','پ','ج'][index]}</span>)}</div>
-      <div className="jalali-calendar-grid jalali-calendar-days">{cells.map((day,index)=>day===null?<span className="jalali-day-empty" key={`empty-${index}`}/>:<button type="button" key={day} className={`jalali-day ${selected&&selected.jy===view.jy&&selected.jm===view.jm&&selected.jd===day?'selected':''} ${today.jy===view.jy&&today.jm===view.jm&&today.jd===day?'today':''}`} onClick={()=>choose(day)} aria-label={`${persianDigits(day)} ${jalaliMonthName(view.jm)} ${persianDigits(view.jy)}`}>{persianDigits(day)}</button>)}</div>
-      <div className="jalali-calendar-footer">
+      <div className="persian-calendar-grid persian-weekdays">{persianWeekdays.map((day,index)=><span key={day} title={day}>{['ش','ی','د','س','چ','پ','ج'][index]}</span>)}</div>
+      <div className="persian-calendar-grid persian-calendar-days">{cells.map((day,index)=>day===null?<span className="persian-day-empty" key={`empty-${index}`}/>:<button type="button" key={day} className={`persian-day ${selected&&selected.jy===view.jy&&selected.jm===view.jm&&selected.jd===day?'selected':''} ${today.jy===view.jy&&today.jm===view.jm&&today.jd===day?'today':''}`} onClick={()=>choose(day)} aria-label={`${persianDigits(day)} ${persianMonthName(view.jm)} ${persianDigits(view.jy)}`}>{persianDigits(day)}</button>)}</div>
+      <div className="persian-calendar-footer">
         <button type="button" onClick={()=>{onChange(todayISO());setView({jy:today.jy,jm:today.jm});setOpen(false)}}>امروز</button>
         {!required&&<button type="button" onClick={()=>{onChange('');setOpen(false)}}>پاک کردن</button>}
       </div>
@@ -390,9 +402,9 @@ function EditorModal({type,initial,onClose,onSave}:{type:'task'|'class'|'deadlin
   const heading=type==='task'?'وظیفه':type==='class'?'برنامه هفتگی':'امتحان یا رویداد'
   function submit(e:FormEvent){e.preventDefault();if(!title.trim())return;if(type==='class' && start>=end){alert('ساعت پایان باید بعد از ساعت شروع باشد.');return;}const base={id:initial?.id||uid(),title:title.trim(),updatedAt:Date.now(),notes};if(type==='task'){const deadlineTime=dueTime||'23:59';const dueAt=due?new Date(`${due}T${deadlineTime}:00`).getTime():undefined;if(due && (!dueAt || !Number.isFinite(dueAt))){alert('تاریخ یا ساعت مهلت معتبر نیست.');return;}const [hh,mm]=deadlineTime.split(':').map(Number);const dueDisplay=due?`${formatDate(due)} · ${persianDigits(hh).padStart(2,'۰')}:${persianDigits(mm).padStart(2,'۰')}`:undefined;onSave({...base,priority,due:due||undefined,dueTime:due&&dueTime?dueTime:undefined,dueAt,dueDisplay,done:initial?.done||false});}else if(type==='class')onSave({...base,day:Number(day),start,end,color,location});else onSave({...base,date,time:time||undefined,kind})}
   return <div className="modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)onClose()}}><form className="modal" onSubmit={submit}><div className="modal-head"><div><span className="eyebrow">مدیریت برنامه‌ها</span><h2>{isEdit?'ویرایش':'افزودن'} {heading}</h2></div><button type="button" className="icon-btn" onClick={onClose}><X/></button></div><label className="field-label">عنوان</label><input autoFocus className="field" value={title} onChange={e=>setTitle(e.target.value)} placeholder={type==='task'?'مثلاً حل تمرین الکترونیک':'عنوان مورد را وارد کن'} required/>
-    {type==='task'&&<><label className="field-label">اولویت</label><div className="priority-options">{(['urgent','important','normal'] as Priority[]).map(p=><button type="button" key={p} className={`priority-choice ${p} ${priority===p?'selected':''}`} onClick={()=>setPriority(p)}>{priorityText[p]}</button>)}</div><label className="field-label">تاریخ پایان مهلت (اختیاری)</label><JalaliDatePicker value={due} onChange={setDue} placeholder="انتخاب تاریخ شمسی"/><label className="field-label">ساعت پایان مهلت (اختیاری)</label><input className="field" type="time" value={dueTime} onChange={e=>setDueTime(e.target.value)} disabled={!due}/><p className="hint-line">اگر ساعت را انتخاب نکنی، مهلت تا ساعت ۲۳:۵۹ همان روز است. در نسخه اندرویدی، اعلان‌ها ۲۴، ۱۲، ۶ و ۲ ساعت قبل روی خود گوشی زمان‌بندی می‌شوند و برای نمایش به اینترنت نیاز ندارند.</p></>}
+    {type==='task'&&<><label className="field-label">اولویت</label><div className="priority-options">{(['urgent','important','normal'] as Priority[]).map(p=><button type="button" key={p} className={`priority-choice ${p} ${priority===p?'selected':''}`} onClick={()=>setPriority(p)}>{priorityText[p]}</button>)}</div><label className="field-label">تاریخ پایان مهلت (اختیاری)</label><PersianDatePicker value={due} onChange={setDue} placeholder="انتخاب تاریخ شمسی"/><label className="field-label">ساعت پایان مهلت (اختیاری)</label><input className="field" type="time" value={dueTime} onChange={e=>setDueTime(e.target.value)} disabled={!due}/><p className="hint-line">اگر ساعت را انتخاب نکنی، پایان مهلت ساعت ۲۳:۵۹ همان روز در نظر گرفته می‌شود. در نسخه اندرویدی، اعلان‌ها ۲۴، ۱۲، ۶ و ۲ ساعت قبل روی خود گوشی زمان‌بندی می‌شوند و برای نمایش به اینترنت نیاز ندارند.</p></>}
     {type==='class'&&<><div className="form-two"><div><label className="field-label">روز هفته</label><select className="field" value={day} onChange={e=>setDay(e.target.value)}>{days.map((d,i)=><option value={i} key={d}>{d}</option>)}</select></div><div><label className="field-label">محل برگزاری (اختیاری)</label><input className="field" value={location} onChange={e=>setLocation(e.target.value)} placeholder="مثلاً کلاس ۲۰۴"/></div></div><div className="form-two"><div><label className="field-label">ساعت شروع</label><input className="field" type="time" value={start} onChange={e=>setStart(e.target.value)} required/></div><div><label className="field-label">ساعت پایان</label><input className="field" type="time" value={end} onChange={e=>setEnd(e.target.value)} required/></div></div><label className="field-label">رنگ برنامه</label><div className="color-options">{colors.map(c=><button type="button" key={c} aria-label="انتخاب رنگ" className={color===c?'chosen':''} style={{background:c}} onClick={()=>setColor(c)}/>)}</div></>}
-    {type==='deadline'&&<><label className="field-label">نوع مورد</label><div className="kind-options">{(['exam','deadline','event'] as Deadline['kind'][]).map(k=><button type="button" key={k} className={kind===k?'selected':''} onClick={()=>setKind(k)}>{kindText[k]}</button>)}</div><div className="form-two"><div><label className="field-label">تاریخ</label><JalaliDatePicker value={date} onChange={setDate} required placeholder="انتخاب تاریخ شمسی"/></div><div><label className="field-label">ساعت (اختیاری)</label><input className="field" type="time" value={time} onChange={e=>setTime(e.target.value)}/></div></div></>}
+    {type==='deadline'&&<><label className="field-label">نوع مورد</label><div className="kind-options">{(['exam','deadline','event'] as Deadline['kind'][]).map(k=><button type="button" key={k} className={kind===k?'selected':''} onClick={()=>setKind(k)}>{kindText[k]}</button>)}</div><div className="form-two"><div><label className="field-label">تاریخ</label><PersianDatePicker value={date} onChange={setDate} required placeholder="انتخاب تاریخ شمسی"/></div><div><label className="field-label">ساعت (اختیاری)</label><input className="field" type="time" value={time} onChange={e=>setTime(e.target.value)}/></div></div></>}
     <label className="field-label">توضیحات (اختیاری)</label><textarea className="field textarea" rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder="توضیحات بیشتر..."/><div className="modal-footer"><button type="button" className="btn-secondary" onClick={onClose}>انصراف</button><button className="btn-primary" type="submit"><Check size={16}/>{isEdit?'ذخیره تغییرات':'ثبت اطلاعات'}</button></div>
   </form></div>
 }

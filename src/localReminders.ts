@@ -1,8 +1,10 @@
 import { Capacitor } from '@capacitor/core'
 import { LocalNotifications, type LocalNotificationSchema } from '@capacitor/local-notifications'
 import type { Task } from './types'
+import { PRODUCT_NAME } from './brand'
 
 const CHANNEL_ID = 'planner-task-deadlines'
+const REMINDER_SOURCE = 'planner-task-reminder'
 const IDS_KEY = 'planner-native-reminder-ids-v1'
 const REMINDER_LEADS = [
   { hours: 24, label: '۲۴ ساعت' },
@@ -44,14 +46,14 @@ function stableNotificationId(taskId: string, leadHours: number): number {
 
 function getTaskDueAt(task: Task): number | undefined {
   // Older builds may have stored dueAt as a numeric timestamp or an ISO date string.
-  if (typeof task.dueAt === 'number' && Number.isFinite(task.dueAt) && task.dueAt > 0) {
+  if (typeof task.dueAt === 'number' && Number.isFinite(task.dueAt) && task.dueAt > 0 && Number.isFinite(new Date(task.dueAt).getTime())) {
     return task.dueAt
   }
   if (typeof task.dueAt === 'string' && task.dueAt.trim()) {
     const numeric = Number(task.dueAt)
-    if (Number.isFinite(numeric) && numeric > 0) return numeric
+    if (Number.isFinite(numeric) && numeric > 0 && Number.isFinite(new Date(numeric).getTime())) return numeric
     const parsed = Date.parse(task.dueAt)
-    if (Number.isFinite(parsed)) return parsed
+    if (Number.isFinite(parsed) && Number.isFinite(new Date(parsed).getTime())) return parsed
   }
   if (!task.due) return undefined
   const time = task.dueTime || '23:59'
@@ -63,7 +65,7 @@ async function ensureChannel() {
   await LocalNotifications.createChannel({
     id: CHANNEL_ID,
     name: 'یادآوری مهلت وظایف',
-    description: 'یادآوری‌های آفلاین پلنر برای نزدیک‌شدن مهلت انجام وظایف',
+    description: `یادآوری‌های آفلاین ${PRODUCT_NAME} برای نزدیک‌شدن مهلت وظایف`,
     importance: 4,
     sound: 'planner_reminder.wav',
     vibration: true,
@@ -85,17 +87,37 @@ export async function inspectLocalReminderStatus(): Promise<LocalReminderStatus>
   try {
     const permission = await LocalNotifications.checkPermissions()
     if (permission.display !== 'granted') {
-      return { supported: true, enabled: false, exact: false, message: 'برای دریافت اعلان‌ها هنوز مجوز اعلان گوشی فعال نشده است.' }
+      return { supported: true, enabled: false, exact: false, message: 'مجوز اعلان برنامه در Android صادر نشده است.' }
     }
+
+    // Android can keep the runtime permission granted while notifications are
+    // switched off globally for this app in system settings.
+    const systemStatus = await LocalNotifications.areEnabled()
+    if (!systemStatus.value) {
+      return { supported: true, enabled: false, exact: false, message: 'اعلان‌های روال در تنظیمات اعلان خود Android خاموش شده‌اند؛ از تنظیمات برنامه روال آن‌ها را روشن کن.' }
+    }
+
+    await ensureChannel()
+    const channelStatus = await LocalNotifications.listChannels()
+    const taskChannel = channelStatus.channels.find(channel => channel.id === CHANNEL_ID)
+    if (taskChannel && taskChannel.importance === 0) {
+      return { supported: true, enabled: false, exact: false, message: 'کانال «یادآوری مهلت وظایف» در تنظیمات اعلان Android مسدود شده است؛ آن را فعال کن.' }
+    }
+
     const exactPermission = await LocalNotifications.checkExactNotificationSetting()
     const exact = exactPermission.exact_alarm === 'granted'
+    const pending = await LocalNotifications.getPending()
+    const pendingCount = pending.notifications.filter(item => item.extra?.source === REMINDER_SOURCE).length
+    const quietChannel = Boolean(taskChannel && taskChannel.importance < 3)
+    const baseMessage = exact
+      ? `اعلان‌ها فعال‌اند و ${pendingCount} یادآوری در صف گوشی قرار دارد؛ زمان‌بندی دقیق مجاز است.`
+      : `اعلان‌ها فعال‌اند و ${pendingCount} یادآوری در صف گوشی قرار دارد؛ دسترسی آلارم دقیق فعال نیست و ممکن است Android اعلان‌ها را با تأخیر نمایش دهد.`
     return {
       supported: true,
       enabled: true,
       exact,
-      message: exact
-        ? 'اعلان‌های محلی فعال‌اند؛ زمان‌بندی دقیق گوشی نیز مجاز است.'
-        : 'اعلان‌های محلی فعال‌اند؛ اما دسترسی آلارم دقیق فعال نیست و ممکن است Android اعلان‌ها را با تأخیر نمایش دهد.'
+      scheduled: pendingCount,
+      message: quietChannel ? `${baseMessage} اهمیت کانال پایین است؛ در تنظیمات اعلان Android آن را روی پیش‌فرض یا بالا قرار بده.` : baseMessage
     }
   } catch (error) {
     return {
@@ -114,7 +136,7 @@ export async function requestLocalReminderPermissions(): Promise<LocalReminderSt
   let permission = await LocalNotifications.checkPermissions()
   if (permission.display !== 'granted') permission = await LocalNotifications.requestPermissions()
   if (permission.display !== 'granted') {
-    return { supported: true, enabled: false, exact: false, message: 'مجوز اعلان داده نشد. از تنظیمات Android، اعلان‌های پلنر را فعال کن.' }
+    return { supported: true, enabled: false, exact: false, message: 'مجوز اعلان داده نشد. از تنظیمات Android، اعلان‌های روال را فعال کن.' }
   }
 
   await ensureChannel()
@@ -153,8 +175,17 @@ async function reconcileLocalTaskRemindersNow(tasks: Task[]): Promise<LocalRemin
   if (permission.display !== 'granted') {
     return { supported: true, enabled: false, exact: false, message: 'برای زمان‌بندی یادآوری‌ها، مجوز اعلان گوشی لازم است.' }
   }
+  const systemStatus = await LocalNotifications.areEnabled()
+  if (!systemStatus.value) {
+    return { supported: true, enabled: false, exact: false, message: 'اعلان‌های روال در تنظیمات خود Android خاموش‌اند؛ ابتدا آن‌ها را روشن کن.' }
+  }
 
   await ensureChannel()
+  const channelStatus = await LocalNotifications.listChannels()
+  const taskChannel = channelStatus.channels.find(channel => channel.id === CHANNEL_ID)
+  if (taskChannel && taskChannel.importance === 0) {
+    return { supported: true, enabled: false, exact: false, message: 'کانال یادآوری وظایف در Android مسدود است؛ آن را از تنظیمات اعلان برنامه فعال کن.' }
+  }
   let exact = false
   try {
     exact = (await LocalNotifications.checkExactNotificationSetting()).exact_alarm === 'granted'
@@ -163,11 +194,19 @@ async function reconcileLocalTaskRemindersNow(tasks: Task[]): Promise<LocalRemin
   }
 
   const previousIds = readSavedIds()
-  if (previousIds.length) {
-    try {
-      await LocalNotifications.cancel({ notifications: previousIds.map(id => ({ id })) })
-    } catch {
-      // Some IDs may already have fired. Continue and save the new schedule.
+  // Do not rely exclusively on localStorage: restoring or clearing app data can
+  // remove our ID index while notifications remain registered in Android.
+  try {
+    const pending=await LocalNotifications.getPending()
+    const ownedIds=pending.notifications
+      .filter(item=>item.extra?.source===REMINDER_SOURCE || previousIds.includes(item.id))
+      .map(item=>item.id)
+    const cancelIds=[...new Set([...previousIds,...ownedIds])]
+    if(cancelIds.length) await LocalNotifications.cancel({notifications:cancelIds.map(id=>({id}))})
+  } catch {
+    if(previousIds.length) {
+      try { await LocalNotifications.cancel({ notifications: previousIds.map(id => ({ id })) }) }
+      catch { /* Some IDs may already have fired. Continue with the new schedule. */ }
     }
   }
 
@@ -185,14 +224,15 @@ async function reconcileLocalTaskRemindersNow(tasks: Task[]): Promise<LocalRemin
 
       notifications.push({
         id: stableNotificationId(task.id, lead.hours),
-        title: `پلنر · ${lead.label} تا پایان مهلت`,
+        title: `${PRODUCT_NAME} · ${lead.label} تا پایان مهلت`,
         body: `برای انجام «${task.title}» فقط ${lead.label} باقی مانده است.`,
         channelId: CHANNEL_ID,
         smallIcon: 'ic_stat_planner',
         iconColor: '#14B8A6',
         schedule: { at: new Date(remindAt), allowWhileIdle: true },
+        foreground: true,
         isExactNotification: exact,
-        extra: { source: 'planner-task-reminder', taskId: task.id, leadHours: lead.hours }
+        extra: { source: REMINDER_SOURCE, taskId: task.id, leadHours: lead.hours }
       })
     }
   }
@@ -235,24 +275,50 @@ export function reconcileLocalTaskReminders(tasks: Task[]): Promise<LocalReminde
   return run
 }
 
-export async function scheduleTestLocalNotification(): Promise<void> {
-  if (!isAndroidApp()) throw new Error('اعلان آزمایشی فقط در نسخه اندرویدی پلنر قابل اجراست.')
+export async function scheduleTestLocalNotification(): Promise<string> {
+  if (!isAndroidApp()) throw new Error('اعلان آزمایشی فقط در نسخه اندرویدی روال قابل اجراست.')
   const permission = await LocalNotifications.checkPermissions()
   if (permission.display !== 'granted') throw new Error('ابتدا مجوز اعلان‌ها را فعال کن.')
+  const systemStatus = await LocalNotifications.areEnabled()
+  if (!systemStatus.value) throw new Error('اعلان‌های برنامه در تنظیمات Android خاموش هستند؛ آن‌ها را روشن کن.')
   await ensureChannel()
-  let exact = false
-  try { exact = (await LocalNotifications.checkExactNotificationSetting()).exact_alarm === 'granted' } catch { exact = false }
-  await LocalNotifications.schedule({
+  const channelStatus = await LocalNotifications.listChannels()
+  const taskChannel = channelStatus.channels.find(channel => channel.id === CHANNEL_ID)
+  if (taskChannel && taskChannel.importance === 0) throw new Error('کانال یادآوری وظایف در تنظیمات Android مسدود شده است.')
+  let exactPermission = await LocalNotifications.checkExactNotificationSetting()
+  if (exactPermission.exact_alarm !== 'granted') {
+    try { await LocalNotifications.changeExactNotificationSetting() }
+    catch { /* The user can still return after changing the special app access manually. */ }
+    exactPermission = await LocalNotifications.checkExactNotificationSetting()
+  }
+  if (exactPermission.exact_alarm !== 'granted') {
+    throw new Error('برای آزمون ۱۰ ثانیه‌ای باید دسترسی «آلارم‌ها و یادآورها» را در تنظیمات Android فعال کنی؛ بدون آن Android می‌تواند آزمون کوتاه را با تأخیر اجرا کند.')
+  }
+
+  const id = 2_100_000_000 + Math.floor(Math.random() * 100_000)
+  const result = await LocalNotifications.schedule({
     notifications: [{
-      id: 2_100_000_000 + Math.floor(Math.random() * 100_000),
-      title: 'پلنر · اعلان آزمایشی',
-      body: 'اعلان محلی پلنر درست کار می‌کند؛ برای این اعلان به اینترنت نیاز نیست.',
+      id,
+      title: `${PRODUCT_NAME} · اعلان آزمایشی`,
+      body: 'این اعلان روی خود گوشی زمان‌بندی شده است؛ برای دریافت آن اینترنت لازم نیست.',
       channelId: CHANNEL_ID,
       smallIcon: 'ic_stat_planner',
       iconColor: '#14B8A6',
       schedule: { at: new Date(Date.now() + 10_000), allowWhileIdle: true },
-      isExactNotification: exact,
+      isExactNotification: true,
+      foreground: true,
       extra: { source: 'planner-test-notification' }
     }]
   })
+  if (!result.notifications.some(item => item.id === id)) {
+    throw new Error('Android اعلان آزمایشی را ثبت نکرد؛ خروجی زمان‌بندی خالی بود.')
+  }
+  const pending = await LocalNotifications.getPending()
+  if (!pending.notifications.some(item => item.id === id)) {
+    throw new Error('اعلان آزمایشی در صف معلق Android پیدا نشد؛ وضعیت مجوز و کانال اعلان را بررسی کن.')
+  }
+  const channelQuiet = Boolean(taskChannel && taskChannel.importance < 3)
+  return channelQuiet
+    ? 'اعلان آزمایشی در صف Android ثبت شد؛ اما اهمیت کانال پایین است و ممکن است بی‌صدا یا بدون نمایش برجسته برسد. اهمیت کانال را در تنظیمات Android روی پیش‌فرض یا بالا قرار بده.'
+    : 'اعلان آزمایشی در صف Android ثبت شد و باید حدود ۱۰ ثانیه دیگر نمایش داده شود. این مرحله ثبت‌شدن را تأیید می‌کند؛ تحویل نهایی را روی گوشی بررسی کن.'
 }

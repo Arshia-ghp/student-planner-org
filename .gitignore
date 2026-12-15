@@ -7,3 +7,11 @@ Thumbs.db
 .env.*
 !.env.example
 android/
+
+# Personal planner exports/backups must never be committed to the public repository.
+/planner-backup.json
+/planner_private_backup*.json
+/public/private-data/
+/public/sync.php
+/rowal-backup*.json
+/*.personal-backup.json

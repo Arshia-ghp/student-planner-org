@@ -1,4 +1,4 @@
-// پلنر: همگام‌سازی خصوصی با Google Sheets + یادآوری مهلت وظایف
+// روال: همگام‌سازی خصوصی با Google Sheets + یادآوری مهلت وظایف
 // این فایل را در پروژه Google Apps Script خودت قرار بده.
 // PIN را فقط در Apps Script نگه دار و هرگز در GitHub منتشر نکن.
 const SYNC_PIN = 'CHANGE_THIS_WITH_A_LONG_RANDOM_PIN';
@@ -6,6 +6,7 @@ const SHEET_NAME = 'PlannerData';
 const REMINDER_LOG_SHEET = 'PlannerReminderLog';
 const REMINDER_HOURS = [24, 12, 6, 2];
 const REMINDER_TRIGGER_HANDLER = 'checkPlannerReminders';
+const REMINDER_TIME_ZONE = 'Asia/Tehran';
 
 function doGet(e) {
   const callback = e && e.parameter ? (e.parameter.callback || '') : '';
@@ -58,7 +59,7 @@ function checkPin_(pin) {
 
 function validateData_(data) {
   if (!data || !Array.isArray(data.tasks) || !Array.isArray(data.classes) || !Array.isArray(data.deadlines)) {
-    throw new Error('ساختار اطلاعات پلنر معتبر نیست.');
+    throw new Error('ساختار اطلاعات روال معتبر نیست.');
   }
 }
 
@@ -124,8 +125,8 @@ function setupPlannerReminders() {
   // A one-time test email confirms the destination and grants MailApp permission.
   MailApp.sendEmail({
     to: ownerEmail,
-    subject: 'پلنر: اعلان‌های مهلت فعال شدند',
-    body: 'اعلان‌های مهلت پلنر با موفقیت فعال شدند. از این پس برای وظایفی که تاریخ پایان دارند، ۲۴، ۱۲، ۶ و ۲ ساعت پیش از موعد ایمیل یادآوری ارسال می‌شود.\n\nاگر اعلان Gmail روی گوشی روشن باشد، این ایمیل‌ها به‌صورت اعلان گوشی نمایش داده می‌شوند.'
+    subject: 'روال: اعلان‌های مهلت فعال شدند',
+    body: 'اعلان‌های مهلت روال با موفقیت فعال شدند. از این پس برای وظایفی که تاریخ پایان دارند، ۲۴، ۱۲، ۶ و ۲ ساعت پیش از موعد ایمیل یادآوری ارسال می‌شود.\n\nاگر اعلان Gmail روی گوشی روشن باشد، این ایمیل‌ها به‌صورت اعلان گوشی نمایش داده می‌شوند.'
   });
 
   Logger.log('Planner reminders enabled for: ' + ownerEmail);
@@ -185,7 +186,7 @@ function checkPlannerReminders() {
             title: String(task.title || 'وظیفه بدون عنوان'),
             hoursBefore: hours,
             dueAt: dueAt,
-            dueDisplay: String(task.dueDisplay || formatDueFallback_(task, dueAt))
+            dueDisplay: formatReminderDueDisplay_(task, dueAt)
           });
         }
       });
@@ -197,12 +198,12 @@ function checkPlannerReminders() {
       }
 
       const lines = dueReminders.map(function(item, index) {
-        return (index + 1) + ') ' + item.title + '\nمهلت: ' + item.dueDisplay + '\nزمان یادآوری: ' + item.hoursBefore + ' ساعت مانده به پایان مهلت';
+        return toPersianDigits_(index + 1) + ') ' + item.title + '\nمهلت: ' + item.dueDisplay + '\nزمان یادآوری: ' + toPersianDigits_(item.hoursBefore) + ' ساعت مانده به پایان مهلت';
       });
-      const subject = 'پلنر: ' + dueReminders.length + ' یادآوری مهلت وظیفه';
-      const body = 'این یادآوری خودکار پلنر است.\n\n' + lines.join('\n\n') + '\n\nبرای جلوگیری از تکرار، هر یادآوری فقط یک‌بار ارسال می‌شود.';
+      const subject = 'روال: ' + toPersianDigits_(dueReminders.length) + ' یادآوری مهلت وظیفه';
+      const body = 'این یادآوری خودکار روال است.\n\n' + lines.join('\n\n') + '\n\nبرای جلوگیری از تکرار، هر یادآوری فقط یک‌بار ارسال می‌شود.';
 
-      MailApp.sendEmail({ to: recipient, subject: subject, body: body, name: 'پلنر' });
+      MailApp.sendEmail({ to: recipient, subject: subject, body: body, name: 'روال' });
 
       const sentAt = new Date().toISOString();
       const rows = dueReminders.map(function(item) {
@@ -229,9 +230,31 @@ function getTaskDueAt_(task) {
   return Utilities.parseDate(task.due + ' ' + time, Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm').getTime();
 }
 
-function formatDueFallback_(task, dueAt) {
-  const timeZone = Session.getScriptTimeZone();
-  return Utilities.formatDate(new Date(dueAt), timeZone, 'yyyy-MM-dd HH:mm');
+function formatReminderDueDisplay_(task, dueAt) {
+  const saved = String(task.dueDisplay || '').trim();
+  // Older builds may have stored a machine-format Gregorian date in dueDisplay.
+  // Rebuild that value from the timestamp so reminder emails always show Solar Hijri.
+  if (saved && !/^\d{4}-\d{2}-\d{2}/.test(saved)) return toPersianDigits_(saved);
+  return formatDueFallback_(dueAt);
+}
+
+function formatDueFallback_(dueAt) {
+  const date = new Date(dueAt);
+  const parts = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: REMINDER_TIME_ZONE
+  }).formatToParts(date).reduce(function(result, part) {
+    result[part.type] = part.value;
+    return result;
+  }, {});
+  const dateLabel = parts.day + ' ' + parts.month + ' ' + parts.year;
+  const timeLabel = toPersianDigits_(Utilities.formatDate(date, REMINDER_TIME_ZONE, 'HH:mm'));
+  return dateLabel + ' · ' + timeLabel;
+}
+
+function toPersianDigits_(value) {
+  return String(value).replace(/[0-9]/g, function(digit) {
+    return '۰۱۲۳۴۵۶۷۸۹'[Number(digit)];
+  });
 }
 
 function output_(obj, callback) {

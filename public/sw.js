@@ -1,4 +1,4 @@
-const CACHE = 'student-planner-v7';
+const CACHE = 'rowal-v1-3-1';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './planner-logo.png'];
 
 self.addEventListener('install', event => {
@@ -23,7 +23,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key.startsWith('student-planner-') && key !== CACHE).map(key => caches.delete(key)));
+    await Promise.all(keys.filter(key => (key.startsWith('student-planner-') || key.startsWith('rowal-')) && key !== CACHE).map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });

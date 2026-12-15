@@ -1,5 +1,5 @@
 
-name: Deploy Student Planner
+name: Deploy روال
 
 on:
   push:

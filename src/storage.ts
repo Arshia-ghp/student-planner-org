@@ -1,5 +1,5 @@
 import { emptyData, type PlannerData, type Task, type ClassEvent, type Deadline, type Priority } from './types'
-import { jalaliToGregorian } from './date'
+import { persianToGregorian } from './date'
 
 const KEY = 'student-planner-data-v1'
 const LEGACY_KEYS = ['arshia_planner_data', 'planner_local_data']
@@ -12,11 +12,27 @@ function normalizeDigits(value: string) {
 function normalizeDate(value: unknown): string | undefined {
   if (typeof value !== 'string' || !value.trim()) return undefined
   const raw = normalizeDigits(value.trim())
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw
-  const m = /^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/.exec(raw)
-  if (!m) return undefined
-  try { return jalaliToGregorian(Number(m[1]), Number(m[2]), Number(m[3])) }
-  catch { return undefined }
+
+  // User-facing slash dates and 13xx/14xx hyphen dates are Solar Hijri.
+  // ISO Gregorian dates (normally 19xx/20xx) remain an internal interchange format.
+  const separated = /^(\d{4})([-/])(\d{1,2})\2(\d{1,2})$/.exec(raw)
+  if (separated) {
+    const year = Number(separated[1])
+    const month = Number(separated[3])
+    const day = Number(separated[4])
+    if (separated[2] === '/' || (year >= 1200 && year <= 1499)) {
+      try { return persianToGregorian(year, month, day) }
+      catch { return undefined }
+    }
+  }
+
+  // Validate a real YYYY-MM-DD Gregorian ISO date before accepting it internally.
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw)
+  if (!iso) return undefined
+  const year = Number(iso[1]), month = Number(iso[2]), day = Number(iso[3])
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+  const lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= lengths[month - 1] ? raw : undefined
 }
 
 function normalizePriority(value: unknown): Priority {
@@ -51,16 +67,20 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
   const currentDeadlines=Array.isArray(raw.deadlines) ? raw.deadlines as any[] : []
   const oldExams=Array.isArray(raw.exams) ? raw.exams as any[] : []
   const deadlines:Deadline[]=[
-    ...currentDeadlines.filter(Boolean).map((item,index):Deadline=>({
-      id:String(item.id || `deadline-${index}`),
-      title:String(item.title || 'رویداد بدون عنوان'),
-      date:normalizeDate(item.date) || '1970-01-01',
-      ...(item.time ? {time:String(item.time)} : {}),
-      kind:(item.kind==='deadline'||item.kind==='event'?item.kind:'exam') as Deadline['kind'],
-      ...(item.notes ? {notes:String(item.notes)} : {}),
-      updatedAt:Number(item.updatedAt)||now+index,
-      ...(item.deleted ? {deleted:true} : {})
-    })),
+    ...currentDeadlines.filter(Boolean).map((item,index):Deadline|null=>{
+      const date=normalizeDate(item.date)
+      if(!date) return null
+      return {
+        id:String(item.id || `deadline-${index}`),
+        title:String(item.title || 'رویداد بدون عنوان'),
+        date,
+        ...(item.time ? {time:String(item.time)} : {}),
+        kind:(item.kind==='deadline'||item.kind==='event'?item.kind:'exam') as Deadline['kind'],
+        ...(item.notes ? {notes:String(item.notes)} : {}),
+        updatedAt:Number(item.updatedAt)||now+index,
+        ...(item.deleted ? {deleted:true} : {})
+      }
+    }).filter((item):item is Deadline=>item!==null),
     ...oldExams.map((item,index):Deadline|null=>{
       const date=normalizeDate(item.date)
       if(!date) return null
@@ -77,7 +97,18 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
     const requestedTime=typeof item.dueTime==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(item.dueTime) ? item.dueTime : undefined
     // Existing tasks that only had a date are interpreted as due at the end of that day.
     const dueTime=due ? (requestedTime || '23:59') : undefined
-    let dueAt=typeof item.dueAt==='string' && !Number.isNaN(Date.parse(item.dueAt)) ? new Date(item.dueAt).toISOString() : undefined
+    let dueAt:string|undefined
+    const timestampToISO=(timestamp:number):string|undefined=>{
+      if(!Number.isFinite(timestamp)||timestamp<=0) return undefined
+      const date=new Date(timestamp)
+      return Number.isFinite(date.getTime()) ? date.toISOString() : undefined
+    }
+    if(typeof item.dueAt==='number') dueAt=timestampToISO(item.dueAt)
+    else if(typeof item.dueAt==='string' && item.dueAt.trim()) {
+      const numeric=Number(item.dueAt)
+      const parsed=Number.isFinite(numeric) && numeric>0 ? numeric : Date.parse(item.dueAt)
+      dueAt=timestampToISO(parsed)
+    }
     if(due && !dueAt) {
       const [year,month,day]=due.split('-').map(Number)
       const [hour,minute]=(dueTime || '23:59').split(':').map(Number)
@@ -87,7 +118,8 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
       id:String(item.id || `${legacy?'legacy-task':'task'}-${index}`),
       title:String(item.title ?? item.text ?? 'وظیفه بدون عنوان'),
       priority:normalizePriority(item.priority),
-      ...(due ? {due,dueTime,dueAt} : {}),
+      ...(due ? {due,dueTime} : {}),
+      ...(dueAt ? {dueAt} : {}),
       done:Boolean(item.done),
       ...(item.notes ? {notes:String(item.notes)} : {}),
       updatedAt:Number(item.updatedAt)||now+(legacy?2000:0)+index,
@@ -108,7 +140,13 @@ export function loadData(): PlannerData {
   try {
     const raw=localStorage.getItem(KEY)
     if(raw) current=normalizePlannerData(JSON.parse(raw))
-  } catch { /* Try legacy keys below. */ }
+  } catch {
+    // Preserve the damaged payload before the app's first save can replace it.
+    try {
+      const damaged=localStorage.getItem(KEY)
+      if(damaged) localStorage.setItem(`student-planner-recovery-${Date.now()}`,damaged)
+    } catch { /* Storage may be full or unavailable; keep the app usable. */ }
+  }
 
   if(current && hasAnyRecords(current)) return current
 
