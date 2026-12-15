@@ -135,39 +135,315 @@ function hasAnyRecords(data:PlannerData) {
   return data.tasks.length+data.classes.length+data.deadlines.length>0
 }
 
-export function loadData(): PlannerData {
-  let current:PlannerData|null=null
-  try {
-    const raw=localStorage.getItem(KEY)
-    if(raw) current=normalizePlannerData(JSON.parse(raw))
-  } catch {
-    // Preserve the damaged payload before the app's first save can replace it.
-    try {
-      const damaged=localStorage.getItem(KEY)
-      if(damaged) localStorage.setItem(`student-planner-recovery-${Date.now()}`,damaged)
-    } catch { /* Storage may be full or unavailable; keep the app usable. */ }
-  }
+const DB_NAME = 'navanote-local'
+const DB_VERSION = 1
+const STORE_NAME = 'records'
+const DATA_RECORD_KEY = 'planner-data'
+const FALLBACK_KEY = 'navanote-storage-fallback-v1'
 
-  if(current && hasAnyRecords(current)) return current
-
-  // The previous app used these keys on the same github.io origin. Keep the originals untouched.
-  for(const legacyKey of LEGACY_KEYS) {
-    try {
-      const raw=localStorage.getItem(legacyKey)
-      if(!raw) continue
-      const migrated=normalizePlannerData(JSON.parse(raw))
-      if(migrated && hasAnyRecords(migrated)) {
-        localStorage.setItem(KEY,JSON.stringify(migrated))
-        return migrated
-      }
-    } catch { /* Continue to the next candidate. */ }
-  }
-
-  return current || emptyData
+export type StorageStatus = {
+  engine: 'indexeddb' | 'localstorage'
+  persistent: boolean
+  migration: 'pending' | 'ready' | 'migrated' | 'recovered' | 'fallback'
+  message: string
 }
 
-export function saveData(data: PlannerData) {
-  localStorage.setItem(KEY, JSON.stringify({ ...data, revision: Date.now() }))
+type StoredRecord = {
+  schemaVersion: 1
+  savedAt: number
+  payload: PlannerData
+}
+
+let cachedData: PlannerData | null = null
+let databasePromise: Promise<IDBDatabase> | null = null
+let writeQueue: Promise<void> = Promise.resolve()
+let storageStatus: StorageStatus = {
+  engine: 'localstorage',
+  persistent: false,
+  migration: 'pending',
+  message: 'در حال آماده‌سازی ذخیره‌سازی محلی…'
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  if (databasePromise) return databasePromise
+  databasePromise = new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB در این محیط در دسترس نیست.'))
+      return
+    }
+    const request = indexedDB.open(DB_NAME, DB_VERSION)
+    request.onupgradeneeded = () => {
+      const db = request.result
+      if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME)
+    }
+    request.onsuccess = () => {
+      const db = request.result
+      db.onversionchange = () => db.close()
+      resolve(db)
+    }
+    request.onerror = () => reject(request.error || new Error('بازکردن پایگاه داده محلی ناموفق بود.'))
+    request.onblocked = () => reject(new Error('پایگاه داده محلی توسط زبانه دیگری مسدود شده است.'))
+  })
+  return databasePromise
+}
+
+function readRecord(db: IDBDatabase, key: string): Promise<unknown | null> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readonly')
+    const request = transaction.objectStore(STORE_NAME).get(key)
+    request.onsuccess = () => resolve(request.result ?? null)
+    request.onerror = () => reject(request.error || new Error('خواندن اطلاعات محلی ناموفق بود.'))
+    transaction.onabort = () => reject(transaction.error || new Error('تراکنش خواندن اطلاعات لغو شد.'))
+  })
+}
+
+function writeRecord(db: IDBDatabase, key: string, value: unknown): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readwrite')
+    transaction.objectStore(STORE_NAME).put(value, key)
+    transaction.oncomplete = () => resolve()
+    transaction.onerror = () => reject(transaction.error || new Error('نوشتن اطلاعات محلی ناموفق بود.'))
+    transaction.onabort = () => reject(transaction.error || new Error('تراکنش ذخیره‌سازی لغو شد.'))
+  })
+}
+
+function parseStoredRecord(value: unknown): { data: PlannerData; savedAt: number } | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Record<string, unknown>
+  const data = normalizePlannerData(record.payload ?? record.data ?? value)
+  if (!data) return null
+  const savedAt = typeof record.savedAt === 'number' && Number.isFinite(record.savedAt) ? record.savedAt : 0
+  return { data, savedAt }
+}
+
+function readFallbackRecord(): { data: PlannerData; savedAt: number } | null {
+  try {
+    const raw = localStorage.getItem(FALLBACK_KEY)
+    if (!raw) return null
+    return parseStoredRecord(JSON.parse(raw))
+  } catch {
+    return null
+  }
+}
+
+function preserveDamagedLocalData(key: string, raw: string) {
+  try {
+    const recoveryKey = 'student-planner-recovery-' + Date.now() + '-' + key
+    localStorage.setItem(recoveryKey, raw)
+  } catch { /* Preserve the original key if storage is unavailable or full. */ }
+}
+
+function readLegacyLocalData(): { data: PlannerData; source: string } {
+  let current: PlannerData | null = null
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (raw) current = normalizePlannerData(JSON.parse(raw))
+  } catch {
+    try {
+      const damaged = localStorage.getItem(KEY)
+      if (damaged) preserveDamagedLocalData(KEY, damaged)
+    } catch { /* Keep the original payload untouched. */ }
+  }
+
+  if (current && hasAnyRecords(current)) return { data: current, source: KEY }
+
+  for (const legacyKey of LEGACY_KEYS) {
+    try {
+      const raw = localStorage.getItem(legacyKey)
+      if (!raw) continue
+      const migrated = normalizePlannerData(JSON.parse(raw))
+      if (migrated && hasAnyRecords(migrated)) return { data: migrated, source: legacyKey }
+    } catch {
+      try {
+        const damaged = localStorage.getItem(legacyKey)
+        if (damaged) preserveDamagedLocalData(legacyKey, damaged)
+      } catch { /* Keep the original payload untouched. */ }
+    }
+  }
+
+  return { data: current || emptyData, source: current ? KEY : 'empty' }
+}
+
+function createStoredRecord(data: PlannerData, savedAt = Date.now()): StoredRecord {
+  return {
+    schemaVersion: 1,
+    savedAt,
+    payload: JSON.parse(JSON.stringify(data)) as PlannerData
+  }
+}
+
+async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.storage || typeof navigator.storage.persist !== 'function') return false
+    if (typeof navigator.storage.persisted === 'function' && await navigator.storage.persisted()) return true
+    return await navigator.storage.persist()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Opens the versioned IndexedDB store and migrates the existing localStorage
+ * payload exactly once. The original localStorage values are deliberately kept
+ * as a recovery mirror until a later cleanup release.
+ */
+export async function initializeStorage(): Promise<StorageStatus> {
+  const local = readLegacyLocalData()
+  const fallback = readFallbackRecord()
+
+  try {
+    const db = await openDatabase()
+    const rawCurrent = await readRecord(db, DATA_RECORD_KEY)
+    let current = parseStoredRecord(rawCurrent)
+
+    if (rawCurrent && !current) {
+      await writeRecord(db, 'recovery-' + Date.now(), rawCurrent)
+    }
+
+    if (fallback && (!current || fallback.savedAt > current.savedAt)) {
+      const recoveredRecord = createStoredRecord(fallback.data, fallback.savedAt || Date.now())
+      await writeRecord(db, DATA_RECORD_KEY, recoveredRecord)
+      const verified = parseStoredRecord(await readRecord(db, DATA_RECORD_KEY))
+      if (!verified || JSON.stringify(verified.data) !== JSON.stringify(fallback.data)) {
+        throw new Error('تأیید بازیابی نسخه پشتیبان محلی ناموفق بود.')
+      }
+      cachedData = verified.data
+      try { localStorage.removeItem(FALLBACK_KEY) } catch { /* The verified database copy is authoritative. */ }
+      storageStatus = {
+        engine: 'indexeddb',
+        persistent: false,
+        migration: 'recovered',
+        message: 'اطلاعات نسخه پشتیبان بازیابی و در IndexedDB تأیید شد.'
+      }
+    } else if (current) {
+      cachedData = current.data
+      if (fallback) {
+        try { localStorage.removeItem(FALLBACK_KEY) } catch { /* Ignore cleanup failure. */ }
+      }
+      storageStatus = {
+        engine: 'indexeddb',
+        persistent: false,
+        migration: 'ready',
+        message: 'اطلاعات از پایگاه داده محلی نسخه‌دار بارگذاری شد.'
+      }
+    } else {
+      const initialRecord = createStoredRecord(local.data)
+      await writeRecord(db, DATA_RECORD_KEY, initialRecord)
+      const verified = parseStoredRecord(await readRecord(db, DATA_RECORD_KEY))
+      if (!verified || JSON.stringify(verified.data) !== JSON.stringify(local.data)) {
+        throw new Error('تأیید انتقال اطلاعات قدیمی به پایگاه داده جدید ناموفق بود.')
+      }
+      cachedData = verified.data
+      storageStatus = {
+        engine: 'indexeddb',
+        persistent: false,
+        migration: local.source === 'empty' ? 'ready' : 'migrated',
+        message: local.source === 'empty'
+          ? 'پایگاه داده محلی آماده شد.'
+          : 'اطلاعات قدیمی با موفقیت منتقل و با خواندن مجدد تأیید شد.'
+      }
+    }
+
+    const persistent = await requestPersistentStorage()
+    storageStatus = {
+      ...storageStatus,
+      persistent,
+      message: persistent
+        ? storageStatus.message + ' نگهداری پایدار فضای ذخیره‌سازی نیز تأیید شد.'
+        : storageStatus.message + ' مرورگر نگهداری پایدار را تضمین نکرد؛ نسخه پشتیبان دوره‌ای نگه دار.'
+    }
+  } catch (error) {
+    const newestFallback = readFallbackRecord()
+    cachedData = newestFallback?.data || local.data
+    storageStatus = {
+      engine: 'localstorage',
+      persistent: false,
+      migration: 'fallback',
+      message: 'IndexedDB در دسترس نبود؛ ذخیره‌سازی جایگزین فعال شد. ' +
+        (error instanceof Error ? error.message : 'خطای ناشناخته')
+    }
+  }
+
+  return getStorageStatus()
+}
+
+export function getStorageStatus(): StorageStatus {
+  return { ...storageStatus }
+}
+
+/** Synchronous read from the cache after initializeStorage() has completed. */
+export function loadData(): PlannerData {
+  if (cachedData) return cachedData
+  const local = readLegacyLocalData()
+  cachedData = local.data
+  return cachedData
+}
+
+/**
+ * Serializes writes and verifies each IndexedDB write by reading it back.
+ * A localStorage recovery record is kept if IndexedDB becomes unavailable.
+ */
+export function saveData(data: PlannerData): Promise<void> {
+  const snapshot = JSON.parse(JSON.stringify(data)) as PlannerData
+  cachedData = snapshot
+  const record = createStoredRecord(snapshot)
+
+  const run = async () => {
+    if (storageStatus.engine === 'indexeddb' && databasePromise) {
+      try {
+        const db = await databasePromise
+        await writeRecord(db, DATA_RECORD_KEY, record)
+        const verified = parseStoredRecord(await readRecord(db, DATA_RECORD_KEY))
+        if (!verified || JSON.stringify(verified.data) !== JSON.stringify(snapshot)) {
+          throw new Error('اطلاعات ذخیره شد اما تأیید خواندن مجدد مطابقت نداشت.')
+        }
+        try {
+          localStorage.setItem(KEY, JSON.stringify(snapshot))
+          localStorage.removeItem(FALLBACK_KEY)
+        } catch { /* IndexedDB remains the verified primary store. */ }
+        storageStatus = {
+          ...storageStatus,
+          engine: 'indexeddb',
+          message: storageStatus.persistent
+            ? 'اطلاعات روی دستگاه ذخیره و صحت آن با خواندن مجدد تأیید شد.'
+            : 'اطلاعات در IndexedDB ذخیره شد؛ نگهداری پایدار مرورگر تأیید نشده است.'
+        }
+        return
+      } catch (error) {
+        try {
+          localStorage.setItem(FALLBACK_KEY, JSON.stringify(record))
+          localStorage.setItem(KEY, JSON.stringify(snapshot))
+          storageStatus = {
+            engine: 'localstorage',
+            persistent: false,
+            migration: 'fallback',
+            message: 'ذخیره‌سازی اصلی موقتاً در دسترس نبود؛ نسخه جایگزین محلی ثبت شد. ' +
+              (error instanceof Error ? error.message : '')
+          }
+          return
+        } catch {
+          throw new Error('ذخیره اطلاعات در پایگاه داده و نسخه جایگزین محلی هر دو ناموفق بودند.')
+        }
+      }
+    }
+
+    try {
+      localStorage.setItem(FALLBACK_KEY, JSON.stringify(record))
+      localStorage.setItem(KEY, JSON.stringify(snapshot))
+      storageStatus = {
+        engine: 'localstorage',
+        persistent: false,
+        migration: 'fallback',
+        message: 'اطلاعات در ذخیره‌سازی جایگزین محلی ثبت شد؛ از فایل پشتیبان نیز استفاده کن.'
+      }
+    } catch {
+      throw new Error('فضای ذخیره‌سازی دستگاه در دسترس نیست؛ فوراً از اطلاعات خروجی پشتیبان بگیر.')
+    }
+  }
+
+  const next = writeQueue.then(run, run)
+  writeQueue = next.catch(() => undefined)
+  return next
 }
 
 export function mergeData(local: PlannerData, remote: PlannerData): PlannerData {
