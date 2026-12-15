@@ -25,7 +25,7 @@ describe('Ghasedak SMS adapter', () => {
     )
     const provider = new GhasedakSmsProvider({
       apiKey: 'test-ghasedak-api-key',
-      templateName: 'navanote_login'
+      templateName: 'navanoteLogin'
     }, fetcher)
 
     await provider.sendOtp(message)
@@ -42,7 +42,7 @@ describe('Ghasedak SMS adapter', () => {
       receptors: [{
         mobile: '09' + '123456789'
       }],
-      templateName: 'navanote_login',
+      templateName: 'navanoteLogin',
       param1: '004281',
       isVoice: false,
       udh: false
@@ -56,7 +56,7 @@ describe('Ghasedak SMS adapter', () => {
     const fetcher = vi.fn<FetchLike>()
     const provider = new GhasedakSmsProvider({
       apiKey: 'test-key',
-      templateName: 'navanote_login'
+      templateName: 'navanoteLogin'
     }, fetcher)
 
     await expect(provider.sendOtp({
@@ -72,7 +72,7 @@ describe('Ghasedak SMS adapter', () => {
     )
     const provider = new GhasedakSmsProvider({
       apiKey: 'test-key',
-      templateName: 'navanote_login'
+      templateName: 'navanoteLogin'
     }, fetcher)
 
     await expect(provider.sendOtp(message)).rejects.toBeInstanceOf(SmsDeliveryError)
@@ -80,28 +80,34 @@ describe('Ghasedak SMS adapter', () => {
 })
 
 describe('Kavenegar SMS adapter', () => {
-  it('uses Verify Lookup with an international receiver in 00 format', async () => {
+  it('uses the documented Verify Lookup query parameters', async () => {
     const fetcher = vi.fn<FetchLike>().mockResolvedValue(
       jsonResponse({ return: { status: 200 } })
     )
     const provider = new KavenegarSmsProvider({
       apiKey: 'test-kavenegar-api-key',
-      templateName: 'navanote_login'
+      templateName: 'navanoteLogin'
     }, fetcher)
 
     await provider.sendOtp(message)
 
     expect(fetcher).toHaveBeenCalledOnce()
     const [url, init] = fetcher.mock.calls[0]
-    expect(String(url)).toBe(
-      'https://api.kavenegar.com/v1/test-kavenegar-api-key/verify/lookup.json'
-    )
-    expect(init?.method).toBe('POST')
-    const body = new URLSearchParams(String(init?.body))
-    expect(body.get('receptor')).toBe('00' + testPhone.slice(1))
-    expect(body.get('token')).toBe('004281')
-    expect(body.get('template')).toBe('navanote_login')
-    expect(body.get('type')).toBe('sms')
+    const endpoint = new URL(String(url))
+    expect(endpoint.origin).toBe('https://api.kavenegar.com')
+    expect(endpoint.pathname).toBe('/v1/test-kavenegar-api-key/verify/lookup.json')
+    expect(init?.method).toBe('GET')
+    expect(endpoint.searchParams.get('receptor')).toBe('00' + testPhone.slice(1))
+    expect(endpoint.searchParams.get('token')).toBe('004281')
+    expect(endpoint.searchParams.get('template')).toBe('navanoteLogin')
+    expect(endpoint.searchParams.get('type')).toBe('sms')
+  })
+
+  it('rejects template names that contain spaces or underscores', () => {
+    expect(() => new KavenegarSmsProvider({
+      apiKey: 'test-key',
+      templateName: 'navanote_login'
+    })).toThrow()
   })
 
   it('rejects provider failures without returning raw provider data', async () => {
@@ -110,7 +116,7 @@ describe('Kavenegar SMS adapter', () => {
     )
     const provider = new KavenegarSmsProvider({
       apiKey: 'test-key',
-      templateName: 'navanote_login'
+      templateName: 'navanoteLogin'
     }, fetcher)
 
     await expect(provider.sendOtp(message)).rejects.toBeInstanceOf(SmsDeliveryError)

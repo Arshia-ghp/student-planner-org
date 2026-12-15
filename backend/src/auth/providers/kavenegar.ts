@@ -24,8 +24,8 @@ export class KavenegarSmsProvider implements SmsProvider {
     private readonly config: KavenegarSmsConfig,
     private readonly fetcher: FetchLike = fetch
   ) {
-    if (!config.apiKey.trim() || !config.templateName.trim()) {
-      throw new Error('Kavenegar API key and approved OTP template are required.')
+    if (!config.apiKey.trim() || !/^[A-Za-z0-9-]+$/.test(config.templateName)) {
+      throw new Error('Kavenegar API key and a valid approved OTP template are required.')
     }
     this.timeoutMs = config.timeoutMs ?? 10000
   }
@@ -34,18 +34,14 @@ export class KavenegarSmsProvider implements SmsProvider {
     const endpoint = new URL(
       `https://api.kavenegar.com/v1/${encodeURIComponent(this.config.apiKey)}/verify/lookup.json`
     )
-    const body = new URLSearchParams({
-      receptor: toKavenegarReceptor(message.to),
-      token: message.code,
-      template: this.config.templateName,
-      type: 'sms'
-    })
+    endpoint.searchParams.set('receptor', toKavenegarReceptor(message.to))
+    endpoint.searchParams.set('token', message.code)
+    endpoint.searchParams.set('template', this.config.templateName)
+    endpoint.searchParams.set('type', 'sms')
 
     try {
       const response = await this.fetcher(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body,
+        method: 'GET',
         signal: AbortSignal.timeout(this.timeoutMs)
       })
 
@@ -55,6 +51,7 @@ export class KavenegarSmsProvider implements SmsProvider {
       }
     } catch (error) {
       if (error instanceof SmsDeliveryError) throw error
+      // The API key is part of the endpoint path. Never log this URL or raw errors.
       throw new SmsDeliveryError()
     }
   }
