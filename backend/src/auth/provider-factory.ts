@@ -1,4 +1,4 @@
-import type { AppConfig } from '../../config.js'
+import type { AppConfig } from '../config.js'
 import { GhasedakSmsProvider } from './providers/ghasedak.js'
 import { KavenegarSmsProvider } from './providers/kavenegar.js'
 import type { SmsProvider } from './sms-provider.js'
