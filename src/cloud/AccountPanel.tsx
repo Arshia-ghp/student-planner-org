@@ -732,7 +732,12 @@ export default function CloudAccountPanel({
             </div>
           ) : !bootstrapComplete ? (
             <div className="account-bootstrap account-bootstrap-loading" role="status" aria-live="polite">
-              {syncBusy || legacySyncBusy || !syncMessage ? (
+              {syncConflict ? (
+                <>
+                  <AlertCircle size={18}/>
+                  <span>برای ادامه، یکی از دو نسخه نمایش‌داده‌شده را انتخاب کن.</span>
+                </>
+              ) : syncBusy || legacySyncBusy || !syncMessage ? (
                 <>
                   <RefreshCw size={18} className="spin"/>
                   <span>
