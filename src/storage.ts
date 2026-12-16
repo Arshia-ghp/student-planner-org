@@ -488,22 +488,43 @@ export async function loadSyncCursor(accountId: string): Promise<string> {
   try {
     const db = await openDatabase()
     const value = await readRecord(db, key)
-    if (value && typeof value === 'object') {
-      const record = value as Partial<SyncCursorRecord>
+    const indexedCursor = value && typeof value === 'object'
+      ? (value as Partial<SyncCursorRecord>)
+      : null
+    const indexedValue = indexedCursor?.schemaVersion === 1 &&
+      indexedCursor.accountId === accountId &&
+      validCursor(indexedCursor.cursor)
+      ? indexedCursor.cursor
+      : '0'
+
+    // If an IndexedDB write failed after planner data was saved, a newer
+    // fallback cursor must win; otherwise prefer the verified IndexedDB value.
+    let fallbackValue = '0'
+    try {
+      const fallback = localStorage.getItem(fallbackKey)
+      if (fallback && validCursor(fallback)) fallbackValue = fallback
+    } catch { /* IndexedDB remains usable when browser storage is restricted. */ }
+    const selected = BigInt(fallbackValue) > BigInt(indexedValue)
+      ? fallbackValue
+      : indexedValue
+
+    if (selected !== indexedValue) {
+      await writeRecord(db, key, {
+        schemaVersion: 1,
+        accountId,
+        cursor: selected,
+        savedAt: Date.now()
+      } satisfies SyncCursorRecord)
+      const verified = await readRecord(db, key) as Partial<SyncCursorRecord> | null
       if (
-        record.schemaVersion === 1 &&
-        record.accountId === accountId &&
-        validCursor(record.cursor)
-      ) return record.cursor
+        !verified ||
+        verified.schemaVersion !== 1 ||
+        verified.accountId !== accountId ||
+        verified.cursor !== selected
+      ) throw new Error('تأیید بازیابی cursor همگام‌سازی ناموفق بود.')
     }
 
-    // One-time recovery path for a previous localStorage metadata copy.
-    const fallback = localStorage.getItem(fallbackKey)
-    if (fallback && validCursor(fallback)) {
-      await saveSyncCursor(accountId, fallback)
-      try { localStorage.removeItem(fallbackKey) } catch { /* IndexedDB is authoritative. */ }
-      return fallback
-    }
+    if (selected !== '0') return selected
     return '0'
   } catch {
     try {
@@ -555,38 +576,61 @@ export async function saveSyncCursor(accountId: string, cursor: string): Promise
 }
 
 /** Device identity is not a credential; it is a stable per-installation identifier. */
-export async function getOrCreateDeviceKey(): Promise<string> {
-  const fallbackKey = 'navanote-device-key-v1'
-  const isValid = (value: unknown): value is string =>
-    typeof value === 'string' && /^device_[A-Za-z0-9_-]{16,96}$/.test(value)
+const fallbackDeviceKey = 'navanote-device-key-v1'
+let deviceKeyPromise: Promise<string> | null = null
 
+function isValidDeviceKey(value: unknown): value is string {
+  return typeof value === 'string' && /^device_[A-Za-z0-9_-]{16,96}$/.test(value)
+}
+
+function createDeviceKey(): string {
+  if (!globalThis.crypto?.randomUUID) {
+    throw new Error('ساخت شناسه پایدار دستگاه در این محیط پشتیبانی نمی‌شود.')
+  }
+  return `device_${globalThis.crypto.randomUUID().replace(/-/g, '')}`
+}
+
+async function resolveDeviceKey(): Promise<string> {
   try {
     const db = await openDatabase()
-    const current = await readRecord(db, DEVICE_KEY_RECORD)
-    if (isValid(current)) return current
+    // A single read-write transaction serializes competing tabs so they
+    // converge on the same installation identifier.
+    return await new Promise<string>((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, 'readwrite')
+      const store = transaction.objectStore(STORE_NAME)
+      const request = store.get(DEVICE_KEY_RECORD)
+      let selected: string | null = null
+      request.onsuccess = () => {
+        if (isValidDeviceKey(request.result)) {
+          selected = request.result
+          return
+        }
 
-    let generated: string
-    try {
-      generated = `device_${crypto.randomUUID().replace(/-/g, '')}`
-    } catch {
-      throw new Error('ساخت شناسه پایدار دستگاه در این محیط پشتیبانی نمی‌شود.')
-    }
+        let recovered: string | null = null
+        try {
+          const value = localStorage.getItem(fallbackDeviceKey)
+          if (isValidDeviceKey(value)) recovered = value
+        } catch { /* Generate a new persistent identifier below. */ }
 
-    await writeRecord(db, DEVICE_KEY_RECORD, generated)
-    const verified = await readRecord(db, DEVICE_KEY_RECORD)
-    if (!isValid(verified) || verified !== generated) {
-      throw new Error('تأیید شناسه دستگاه ناموفق بود.')
-    }
-    try { localStorage.removeItem(fallbackKey) } catch { /* Optional fallback cleanup. */ }
-    return generated
+        selected = recovered || createDeviceKey()
+        store.put(selected, DEVICE_KEY_RECORD)
+      }
+      request.onerror = () => reject(request.error || new Error('خواندن شناسه دستگاه ناموفق بود.'))
+      transaction.oncomplete = () => {
+        if (selected) resolve(selected)
+        else reject(new Error('تراکنش شناسه دستگاه بدون نتیجه پایان یافت.'))
+      }
+      transaction.onerror = () => reject(transaction.error || new Error('ذخیره شناسه دستگاه ناموفق بود.'))
+      transaction.onabort = () => reject(transaction.error || new Error('تراکنش شناسه دستگاه لغو شد.'))
+    })
   } catch (error) {
     try {
-      const current = localStorage.getItem(fallbackKey)
-      if (isValid(current)) return current
+      const current = localStorage.getItem(fallbackDeviceKey)
+      if (isValidDeviceKey(current)) return current
 
-      const generated = `device_${crypto.randomUUID().replace(/-/g, '')}`
-      localStorage.setItem(fallbackKey, generated)
-      if (localStorage.getItem(fallbackKey) !== generated) {
+      const generated = createDeviceKey()
+      localStorage.setItem(fallbackDeviceKey, generated)
+      if (localStorage.getItem(fallbackDeviceKey) !== generated) {
         throw new Error('تأیید شناسه جایگزین دستگاه ناموفق بود.')
       }
       return generated
@@ -597,6 +641,16 @@ export async function getOrCreateDeviceKey(): Promise<string> {
       )
     }
   }
+}
+
+export function getOrCreateDeviceKey(): Promise<string> {
+  if (!deviceKeyPromise) {
+    deviceKeyPromise = resolveDeviceKey().catch(error => {
+      deviceKeyPromise = null
+      throw error
+    })
+  }
+  return deviceKeyPromise
 }
 
 export function mergeData(local: PlannerData, remote: PlannerData): PlannerData {

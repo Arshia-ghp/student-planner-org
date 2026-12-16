@@ -13,6 +13,7 @@
 - endpoint درخواست OTP و تأیید OTP، ایجاد حساب/دستگاه، صدور Access JWT کوتاه‌عمر و Refresh Token تصادفی.
 - چرخش Refresh Token، تشخیص استفاده مجدد توکن قدیمی و ابطال family، خروج و ابطال نشست.
 - adapter قاصدک و کاوه‌نگار؛ درخواست‌ها فقط در تست mock می‌شوند. پیامک واقعی هنوز ارسال نشده است.
+- کلاینت typed سمت اپ برای API و موتور Sync قابل‌بازیابی؛ نشست‌ها هنوز در UI فعال نشده‌اند.
 
 ## Endpointها
 
@@ -51,7 +52,7 @@ npm run build
 npm test
 ```
 
-CI ابتدا migration را روی PostgreSQL 16 اجرا می‌کند و سپس تست‌های unit و integration را اجرا می‌کند.
+CI ابتدا migrationها را روی PostgreSQL 16 اجرا می‌کند و سپس تست‌های backend، integration و cloud-client را اجرا می‌کند. Frontend CI نیز TypeScript و Vite production build را جداگانه بررسی می‌کند.
 
 توقف DB:
 
@@ -84,6 +85,16 @@ docker compose down
 - هر تغییر پذیرفته‌شده، serverVersion افزایشی و یک event با cursor عددی BIGINT ایجاد می‌کند. cursor در JSON رشته است تا دقت اعداد JavaScript از بین نرود.
 - حذف فیزیکی انجام نمی‌شود؛ `deleted:true` به tombstone تبدیل می‌شود تا روی دستگاه دیگر رکورد حذف‌شده دوباره زنده نشود.
 - Pull با cursor و صفحه‌بندی انجام می‌شود و هر کاربر فقط changeهای خودش را دریافت می‌کند.
+
+## کلاینت سمت اپ
+
+- `src/cloud/api.ts` قراردادهای OTP، refresh، دستگاه و Sync را type-safe می‌کند. Token persistence در این ماژول انجام نمی‌شود.
+- `src/cloud/sync.ts` داده‌های محلی را در batchهای حداکثر ۱۰۰تایی می‌فرستد، retry را با همان operationId انجام می‌دهد، نتایج سرور را merge می‌کند و pull را تا آخرین صفحه ادامه می‌دهد.
+- `syncPlannerDataAndPersist` ابتدا داده ادغام‌شده را ذخیره می‌کند و فقط سپس cursor را جلو می‌برد.
+- cursor به‌ازای هر حساب و device key پایدار در IndexedDB نگهداری می‌شوند؛ این مقادیر credential نیستند و در backup کاربر قرار نمی‌گیرند.
+- تست‌های cloud-client در CI رفتار URL امن، خطاهای API، retry، merge، batching و pagination را بررسی می‌کنند.
+
+این لایه هنوز به UI وصل نشده است؛ تا پیش از استقرار میزبان و تکمیل SessionStore امن، کاربر وارد مسیر حساب کاربری جدید نمی‌شود و Sync فعلی Google Apps Script فعال باقی می‌ماند.
 
 ## تصمیم‌های امنیتی
 
