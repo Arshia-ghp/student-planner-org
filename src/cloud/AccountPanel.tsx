@@ -11,7 +11,7 @@ import {
   Users,
   X
 } from 'lucide-react'
-import type { PlannerData } from '../types'
+import { days, type ClassEvent, type Deadline, type PlannerData, type Task } from '../types'
 import {
   getOrCreateDeviceKey,
   hasCompletedCloudBootstrap,
@@ -25,7 +25,7 @@ import {
   SessionStoreError,
   type NavaNoteAuthSession
 } from './session-store'
-import { syncPlannerDataAndPersist } from './sync'
+import { PlannerSyncConflictError, resolvePlannerSyncConflict, syncPlannerDataAndPersist, type PlannerSyncConflict } from './sync'
 import './account.css'
 
 type Props = {
@@ -62,6 +62,10 @@ function configureApi(): ApiConfiguration {
 const API_CONFIGURATION = configureApi()
 
 function errorMessage(error: unknown): string {
+  if (error instanceof PlannerSyncConflictError) {
+    return 'این مورد روی این دستگاه و فضای ابری تغییر کرده است. نسخه‌ها را مقایسه کن و یکی را نگه دار؛ هیچ‌کدام خودکار حذف نمی‌شوند.'
+  }
+
   if (error instanceof NavaNoteApiError) {
     switch (error.code) {
       case 'otp_rate_limited':
@@ -92,6 +96,36 @@ function errorMessage(error: unknown): string {
 function maskPhone(phone: string): string {
   if (phone.length < 7) return phone
   return `${phone.slice(0, 4)}••••${phone.slice(-3)}`
+}
+
+function describeConflictVersion(
+  entityType: PlannerSyncConflict['entityType'],
+  payload: Task | ClassEvent | Deadline
+): string[] {
+  if (entityType === 'task') {
+    const task = payload as Task
+    return [
+      task.done ? 'وضعیت: انجام شده' : 'وضعیت: انجام نشده',
+      `اولویت: ${task.priority === 'urgent' ? 'فوری' : task.priority === 'important' ? 'مهم' : 'عادی'}`,
+      task.dueDisplay || (task.due ? `موعد: ${task.due} ${task.dueTime || ''}`.trim() : 'بدون موعد')
+    ]
+  }
+
+  if (entityType === 'class') {
+    const item = payload as ClassEvent
+    return [
+      `روز: ${days[item.day] ?? 'نامشخص'}`,
+      `ساعت: ${item.start} تا ${item.end}`,
+      item.location ? `مکان: ${item.location}` : 'بدون مکان'
+    ]
+  }
+
+  const item = payload as Deadline
+  return [
+    `نوع: ${item.kind === 'exam' ? 'امتحان' : item.kind === 'deadline' ? 'ددلاین' : 'رویداد'}`,
+    `تاریخ: ${item.date}`,
+    item.time ? `ساعت: ${item.time}` : 'بدون ساعت مشخص'
+  ]
 }
 
 function isAndroid(): boolean {
@@ -143,6 +177,7 @@ export default function CloudAccountPanel({
   const [syncBusy, setSyncBusy] = useState(false)
   const [accountMessage, setAccountMessage] = useState('')
   const [syncMessage, setSyncMessage] = useState('')
+  const [syncConflict, setSyncConflict] = useState<PlannerSyncConflict | null>(null)
   const [devices, setDevices] = useState<ApiDevice[]>([])
   const [devicesBusy, setDevicesBusy] = useState(false)
   const syncInFlight = useRef(false)
@@ -404,7 +439,13 @@ export default function CloudAccountPanel({
         `همگام‌سازی انجام شد؛ ${result.sent} تغییر ارسال و ${result.received} تغییر از دستگاه‌های دیگر دریافت شد.`
       )
     } catch (error) {
-      if (initialBootstrap && !bootstrapMarked) onSessionChange(false)
+      if (error instanceof PlannerSyncConflictError) {
+        setSyncConflict(error.conflict)
+        // Keep the legacy sync paused while the user reviews both versions.
+        if (initialBootstrap && !bootstrapMarked) onSessionChange(true)
+      } else if (initialBootstrap && !bootstrapMarked) {
+        onSessionChange(false)
+      }
       setSyncMessage(errorMessage(error))
       const latest = await navanoteSessionStore.load().catch(() => null)
       publishSession(latest)
@@ -418,6 +459,47 @@ export default function CloudAccountPanel({
       setSyncBusy(false)
     }
   }, [api, bootstrapComplete, session?.user.id, onDataChange, onSessionChange, publishSession])
+
+  async function chooseConflictVersion(choice: 'keep_local' | 'keep_cloud') {
+    if (!api || !session || !syncConflict || syncInFlight.current) return
+
+    const currentConflict = syncConflict
+    const userId = session.user.id
+    syncInFlight.current = true
+    setSyncBusy(true)
+    setSyncMessage(choice === 'keep_local'
+      ? 'در حال ثبت نسخه این دستگاه در فضای ابری…'
+      : 'در حال جایگزینی نسخه این دستگاه با نسخه ابری…')
+
+    let continueSync = false
+    try {
+      const token = await getAccessToken()
+      const nextData = await resolvePlannerSyncConflict(
+        api,
+        userId,
+        token,
+        currentConflict,
+        choice,
+        dataRef.current
+      )
+      dataRef.current = nextData
+      onDataChange(nextData)
+      setSyncConflict(null)
+      setSyncMessage('تعارض حل شد؛ در حال تکمیل همگام‌سازی…')
+      continueSync = true
+    } catch (error) {
+      if (error instanceof PlannerSyncConflictError) {
+        setSyncConflict(error.conflict)
+        onSessionChange(true)
+      }
+      setSyncMessage(errorMessage(error))
+    } finally {
+      syncInFlight.current = false
+      setSyncBusy(false)
+    }
+
+    if (continueSync) void syncNow()
+  }
 
   // First-time account bootstrap is automatic. Wait until any legacy sync
   // already running on this installation has finished before taking over.
@@ -614,6 +696,36 @@ export default function CloudAccountPanel({
               <button type="button" className="btn-secondary account-logout" onClick={logout} disabled={busy}>
                 <LogOut size={16}/> خروج از این دستگاه
               </button>
+            </div>
+          )}
+
+          {syncConflict && (
+            <div className="account-bootstrap" role="region" aria-label="حل تعارض همگام‌سازی">
+              <div className="account-bootstrap-title">
+                <AlertCircle size={19}/>
+                <div>
+                  <b>این مورد در دو دستگاه تغییر کرده است</b>
+                  <small>{syncConflict.localPayload.title} · نسخه مورد اختلاف را انتخاب کن.</small>
+                </div>
+              </div>
+              <div className="account-conflict-versions">
+                <div className="account-conflict-version">
+                  <b>نسخه این دستگاه</b>
+                  {describeConflictVersion(syncConflict.entityType, syncConflict.localPayload).map(line => <small key={line}>{line}</small>)}
+                </div>
+                <div className="account-conflict-version">
+                  <b>نسخه فضای ابری</b>
+                  {describeConflictVersion(syncConflict.entityType, syncConflict.remotePayload).map(line => <small key={line}>{line}</small>)}
+                </div>
+              </div>
+              <div className="account-bootstrap-actions">
+                <button type="button" className="btn-primary" onClick={() => void chooseConflictVersion('keep_local')} disabled={syncBusy}>
+                  نگه‌داشتن نسخه این دستگاه
+                </button>
+                <button type="button" className="btn-secondary" onClick={() => void chooseConflictVersion('keep_cloud')} disabled={syncBusy}>
+                  استفاده از نسخه ابری
+                </button>
+              </div>
             </div>
           )}
 
