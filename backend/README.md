@@ -11,7 +11,7 @@
 - OTP شش‌رقمی با HMAC و pepper؛ کد خام در DB ذخیره نمی‌شود.
 - محدودیت پایدار OTP روی PostgreSQL: فاصله ارسال ۶۰ ثانیه، حداکثر ۵ درخواست در ساعت برای هر شماره، محدودیت IP و ۵ تلاش تأیید.
 - پاک‌سازی خودکار challengeهای OTP قدیمی‌تر از ۷ روز و پاسخ‌های idempotency قدیمی‌تر از ۳۰ روز برای هر حساب.
-- endpoint درخواست OTP و تأیید OTP، ایجاد حساب/دستگاه، صدور Access JWT کوتاه‌عمر و Refresh Token تصادفی.
+- endpoint درخواست OTP و تأیید OTP، ایجاد حساب/دستگاه، صدور Access JWT کوتاه‌عمر و Refresh Token تصادفی؛ مرورگرهای پشتیبانی‌کننده از Web Locks روی مبدأ هم‌سایت مجاز، Refresh Token را فقط در کوکی `HttpOnly; Secure; SameSite=Strict` دریافت می‌کنند.
 - چرخش Refresh Token، تشخیص استفاده مجدد توکن قدیمی و ابطال family، خروج و ابطال نشست.
 - adapter قاصدک و کاوه‌نگار؛ درخواست‌ها فقط در تست mock می‌شوند. پیامک واقعی هنوز ارسال نشده است.
 - کلاینت typed سمت اپ، موتور Sync قابل‌بازیابی و SessionStore امن پیاده‌سازی شده‌اند. پنل حساب کاربری نیز به UI تنظیمات متصل است؛ اما تا زمان تنظیم `VITE_API_BASE_URL`، استقرار API و فعال‌سازی پیامک واقعی، ورود ابری در نسخه‌های کاربران فعال نمی‌شود.
@@ -19,9 +19,9 @@
 ## Endpointها
 
 - `POST /v1/auth/otp/request` — بدنه `{ "phone": "09..." }`; کد به شماره ارسال می‌شود. کد هرگز در پاسخ API یا log برنمی‌گردد.
-- `POST /v1/auth/otp/verify` — بدنه شامل `phone`، `code`، `deviceKey`، `platform` و displayName اختیاری. تأیید موفق حساب/دستگاه را ایجاد یا بازیابی و توکن‌ها را برمی‌گرداند.
-- `POST /v1/auth/refresh` — Refresh Token قبلی را با توکن جدید جایگزین می‌کند.
-- `POST /v1/auth/logout` — نشست متناظر با Refresh Token را باطل می‌کند.
+- `POST /v1/auth/otp/verify` — بدنه شامل `phone`، `code`، `deviceKey`، `platform`، `cookieSession` و displayName اختیاری. در مبدأ وب مورد اعتماد، Refresh Token فقط در کوکی HttpOnly قرار می‌گیرد و به JavaScript برگردانده نمی‌شود؛ Android و مبدأهای دیگر از پاسخ body استفاده می‌کنند.
+- `POST /v1/auth/refresh` — Refresh Token قبلی را با توکن جدید جایگزین می‌کند؛ مرورگر در حالت cookie، بدون ارسال توکن در body درخواست می‌دهد.
+- `POST /v1/auth/logout` — نشست متناظر با Refresh Token را باطل و در حالت cookie، کوکی را پاک می‌کند.
 - `GET /v1/auth/me` — پروفایل حساب با Access Token معتبر.
 - `GET /v1/auth/devices` — فهرست دستگاه‌های فعال حساب.
 - `DELETE /v1/auth/devices/:deviceId` — لغو دسترسی دستگاه و تمام نشست‌های آن.
@@ -80,6 +80,7 @@ docker compose down
 
 - `DATABASE_URL` و `DATABASE_SSL`
 - `CORS_ORIGINS`: allowlist دقیق originها؛ wildcard ممنوع.
+- `WEB_SESSION_COOKIE_ORIGIN`: origin دقیق HTTPS وب‌اپ، فقط پس از انتقال وب‌اپ به دامنه هم‌سایت مانند `app.navanote.ir`; باید عضو CORS_ORIGINS باشد. برای GitHub Pages خالی بماند.
 - `TRUST_PROXY_CIDRS`: فقط IP/CIDR پراکسی مورداعتماد، بعد از مشخص‌شدن میزبان.
 - `OTP_PEPPER`: حداقل ۳۲ کاراکتر تصادفی.
 - `ACCESS_TOKEN_SECRET`: مستقل از OTP pepper و حداقل ۳۲ کاراکتر تصادفی.
