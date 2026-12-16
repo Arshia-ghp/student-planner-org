@@ -117,10 +117,14 @@ describe('Kavenegar SMS adapter', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
 
-  it('rejects template names that contain spaces or underscores', () => {
+  it('accepts underscore template identifiers but rejects whitespace', () => {
     expect(() => new KavenegarSmsProvider({
       apiKey: 'test-key',
       templateName: 'navanote_login'
+    })).not.toThrow()
+    expect(() => new KavenegarSmsProvider({
+      apiKey: 'test-key',
+      templateName: 'NavaNote login'
     })).toThrow()
   })
 
