@@ -9,6 +9,7 @@ export type NavaNoteAuthSession = {
   tokenType: 'Bearer'
   accessToken: string
   refreshToken: string
+  refreshMode: 'body' | 'cookie'
   accessExpiresAt: number
   refreshExpiresAt: number
   user: {
@@ -59,7 +60,11 @@ function isValidSession(value: unknown): value is NavaNoteAuthSession {
     typeof record.accessToken === 'string' &&
     record.accessToken.length >= 20 &&
     typeof record.refreshToken === 'string' &&
-    /^[A-Za-z0-9_-]{40,64}$/.test(record.refreshToken) &&
+    (
+      /^[A-Za-z0-9_-]{40,64}$/.test(record.refreshToken) ||
+      (device?.platform === 'web' && record.refreshMode === 'cookie' && record.refreshToken === '')
+    ) &&
+    (record.refreshMode === 'body' || record.refreshMode === 'cookie') &&
     typeof record.accessExpiresAt === 'number' &&
     Number.isFinite(record.accessExpiresAt) &&
     typeof record.refreshExpiresAt === 'number' &&
@@ -98,7 +103,8 @@ export function createAuthSession(
     schemaVersion: 1,
     tokenType: 'Bearer',
     accessToken: login.accessToken,
-    refreshToken: login.refreshToken,
+    refreshToken: login.refreshToken ?? '',
+    refreshMode: login.refreshMode ?? 'body',
     accessExpiresAt: now + login.accessExpiresInSeconds * 1000,
     refreshExpiresAt: now + login.refreshExpiresInSeconds * 1000,
     user: login.user,
@@ -121,7 +127,8 @@ function applyRefresh(
     ...current,
     tokenType: 'Bearer',
     accessToken: refreshed.accessToken,
-    refreshToken: refreshed.refreshToken,
+    refreshToken: refreshed.refreshToken ?? current.refreshToken,
+    refreshMode: refreshed.refreshMode ?? current.refreshMode,
     accessExpiresAt: now + refreshed.accessExpiresInSeconds * 1000,
     refreshExpiresAt: now + refreshed.refreshExpiresInSeconds * 1000,
     savedAt: now
@@ -274,7 +281,9 @@ export class NavaNoteSessionStore {
     }
 
     try {
-      const refreshed = await api.refresh(current.refreshToken)
+      const refreshed = current.refreshMode === 'cookie'
+        ? await api.refresh()
+        : await api.refresh(current.refreshToken)
       const next = await this.updateAfterRefresh(
         current.refreshToken,
         refreshed
