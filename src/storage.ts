@@ -457,6 +457,148 @@ export function saveData(data: PlannerData): Promise<void> {
   return next
 }
 
+type SyncCursorRecord = {
+  schemaVersion: 1
+  accountId: string
+  cursor: string
+  savedAt: number
+}
+
+const DEVICE_KEY_RECORD = 'device-key-v1'
+
+function validCursor(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\\d{1,19}$/.test(value)) return false
+  try { return BigInt(value) <= 9223372036854775807n }
+  catch { return false }
+}
+
+function syncCursorRecordKey(accountId: string): string {
+  const normalized = accountId.trim()
+  if (!normalized || normalized.length > 128) {
+    throw new Error('شناسه حساب برای ذخیره وضعیت همگام‌سازی معتبر نیست.')
+  }
+  return `sync-cursor-v1:${normalized}`
+}
+
+/** Cursor is non-secret metadata and is stored separately for each account. */
+export async function loadSyncCursor(accountId: string): Promise<string> {
+  const key = syncCursorRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+
+  try {
+    const db = await openDatabase()
+    const value = await readRecord(db, key)
+    if (value && typeof value === 'object') {
+      const record = value as Partial<SyncCursorRecord>
+      if (
+        record.schemaVersion === 1 &&
+        record.accountId === accountId &&
+        validCursor(record.cursor)
+      ) return record.cursor
+    }
+
+    // One-time recovery path for a previous localStorage metadata copy.
+    const fallback = localStorage.getItem(fallbackKey)
+    if (fallback && validCursor(fallback)) {
+      await saveSyncCursor(accountId, fallback)
+      try { localStorage.removeItem(fallbackKey) } catch { /* IndexedDB is authoritative. */ }
+      return fallback
+    }
+    return '0'
+  } catch {
+    try {
+      const fallback = localStorage.getItem(fallbackKey)
+      return validCursor(fallback) ? fallback : '0'
+    } catch {
+      return '0'
+    }
+  }
+}
+
+/**
+ * Persist the cursor only after planner data has been saved successfully.
+ * Replaying a page is safe; advancing the cursor before saving its payload is not.
+ */
+export async function saveSyncCursor(accountId: string, cursor: string): Promise<void> {
+  if (!validCursor(cursor)) throw new Error('مقدار cursor همگام‌سازی معتبر نیست.')
+  const key = syncCursorRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+  const record: SyncCursorRecord = {
+    schemaVersion: 1,
+    accountId,
+    cursor,
+    savedAt: Date.now()
+  }
+
+  try {
+    const db = await openDatabase()
+    await writeRecord(db, key, record)
+    const verified = await readRecord(db, key) as Partial<SyncCursorRecord> | null
+    if (
+      !verified ||
+      verified.schemaVersion !== 1 ||
+      verified.accountId !== accountId ||
+      verified.cursor !== cursor
+    ) throw new Error('تأیید ذخیره cursor با خواندن مجدد ناموفق بود.')
+
+    try { localStorage.removeItem(fallbackKey) } catch { /* Optional fallback cleanup. */ }
+  } catch (error) {
+    try {
+      localStorage.setItem(fallbackKey, cursor)
+    } catch {
+      throw new Error(
+        'ذخیره وضعیت همگام‌سازی ناموفق بود؛ اطلاعات برنامه حذف نشده‌اند. ' +
+        (error instanceof Error ? error.message : '')
+      )
+    }
+  }
+}
+
+/** Device identity is not a credential; it is a stable per-installation identifier. */
+export async function getOrCreateDeviceKey(): Promise<string> {
+  const fallbackKey = 'navanote-device-key-v1'
+  const isValid = (value: unknown): value is string =>
+    typeof value === 'string' && /^device_[A-Za-z0-9_-]{16,96}$/.test(value)
+
+  try {
+    const db = await openDatabase()
+    const current = await readRecord(db, DEVICE_KEY_RECORD)
+    if (isValid(current)) return current
+
+    let generated: string
+    try {
+      generated = `device_${crypto.randomUUID().replace(/-/g, '')}`
+    } catch {
+      throw new Error('ساخت شناسه پایدار دستگاه در این محیط پشتیبانی نمی‌شود.')
+    }
+
+    await writeRecord(db, DEVICE_KEY_RECORD, generated)
+    const verified = await readRecord(db, DEVICE_KEY_RECORD)
+    if (!isValid(verified) || verified !== generated) {
+      throw new Error('تأیید شناسه دستگاه ناموفق بود.')
+    }
+    try { localStorage.removeItem(fallbackKey) } catch { /* Optional fallback cleanup. */ }
+    return generated
+  } catch (error) {
+    try {
+      const current = localStorage.getItem(fallbackKey)
+      if (isValid(current)) return current
+
+      const generated = `device_${crypto.randomUUID().replace(/-/g, '')}`
+      localStorage.setItem(fallbackKey, generated)
+      if (localStorage.getItem(fallbackKey) !== generated) {
+        throw new Error('تأیید شناسه جایگزین دستگاه ناموفق بود.')
+      }
+      return generated
+    } catch {
+      throw new Error(
+        'ساخت یا ذخیره شناسه پایدار دستگاه ناموفق بود. ' +
+        (error instanceof Error ? error.message : '')
+      )
+    }
+  }
+}
+
 export function mergeData(local: PlannerData, remote: PlannerData): PlannerData {
   const mergeList = <T extends {id:string; updatedAt:number; deleted?:boolean}>(a:T[], b:T[]) => {
     const map = new Map<string,T>()
