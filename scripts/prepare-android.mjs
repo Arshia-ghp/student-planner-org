@@ -79,4 +79,307 @@ for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {
   copyTree(path.join(assetsRoot, entry.name), path.join(androidRoot, 'res', entry.name))
 }
 
+
+function findFilesNamed(directory, filename, matches = []) {
+  if (!fs.existsSync(directory)) return matches
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const candidate = path.join(directory, entry.name)
+    if (entry.isDirectory()) findFilesNamed(candidate, filename, matches)
+    else if (entry.isFile() && entry.name === filename) matches.push(candidate)
+  }
+  return matches
+}
+
+// The session ciphertext lives in a dedicated SharedPreferences file. Exclude
+// that file from cloud/device backup because the Android Keystore key is
+// device-bound and must never be restored onto a different installation.
+const backupRulesDirectory = path.join(androidRoot, 'res', 'xml')
+fs.mkdirSync(backupRulesDirectory, { recursive: true })
+
+fs.writeFileSync(
+  path.join(backupRulesDirectory, 'navanote_backup_rules.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <exclude domain="sharedpref" path="navanote_secure_session.xml" />
+</full-backup-content>
+`,
+  'utf8'
+)
+
+fs.writeFileSync(
+  path.join(backupRulesDirectory, 'navanote_data_extraction_rules.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" path="navanote_secure_session.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="navanote_secure_session.xml" />
+    </device-transfer>
+</data-extraction-rules>
+`,
+  'utf8'
+)
+
+let securedManifest = fs.readFileSync(manifestPath, 'utf8')
+const applicationTag = /<application\b[^>]*>/
+const applicationMatch = applicationTag.exec(securedManifest)
+if (!applicationMatch) {
+  throw new Error('تگ application در AndroidManifest.xml پیدا نشد.')
+}
+
+let applicationElement = applicationMatch[0]
+const backupAttributes = [
+  ['android:fullBackupContent', '@xml/navanote_backup_rules'],
+  ['android:dataExtractionRules', '@xml/navanote_data_extraction_rules']
+]
+for (const [attribute, value] of backupAttributes) {
+  if (!applicationElement.includes(attribute + '=')) {
+    applicationElement = applicationElement.replace(
+      />$/,
+      ` ${attribute}="${value}">`
+    )
+  }
+}
+securedManifest = securedManifest.replace(applicationTag, applicationElement)
+fs.writeFileSync(manifestPath, securedManifest, 'utf8')
+
+// Install a very small app-owned Capacitor bridge. Only the encrypted session
+// blob crosses the bridge; raw AES keys never leave AndroidKeyStore.
+const mainActivityMatches = findFilesNamed(
+  path.join(androidRoot, 'java'),
+  'MainActivity.java'
+)
+if (mainActivityMatches.length !== 1) {
+  throw new Error(
+    'باید دقیقاً یک MainActivity.java پیدا شود؛ مسیر پروژه Android بررسی شود.'
+  )
+}
+
+const mainActivityPath = mainActivityMatches[0]
+let mainActivity = fs.readFileSync(mainActivityPath, 'utf8')
+const packageMatch = /^\s*package\s+([A-Za-z0-9_.]+)\s*;/m.exec(mainActivity)
+if (!packageMatch) {
+  throw new Error('نام package در MainActivity.java پیدا نشد.')
+}
+const javaPackage = packageMatch[1]
+const nativePluginPath = path.join(
+  path.dirname(mainActivityPath),
+  'NavaNoteSecureSessionPlugin.java'
+)
+
+const nativePluginSource = `package ${javaPackage};
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONObject;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+@CapacitorPlugin(name = "NavaNoteSecureSession")
+public class NavaNoteSecureSessionPlugin extends Plugin {
+    private static final String PREFERENCES_NAME = "navanote_secure_session";
+    private static final String SESSION_KEY = "session_v1";
+    private static final String KEYSTORE_ALIAS = "navanote.session.aesgcm.v1";
+    private static final String ASSOCIATED_DATA = "navanote.session.v1";
+    private static final int MAX_SESSION_BYTES = 65536;
+    private static final int GCM_TAG_BITS = 128;
+
+    @PluginMethod
+    public void getSession(PluginCall call) {
+        try {
+            String encrypted = preferences().getString(SESSION_KEY, null);
+            JSObject result = new JSObject();
+            if (encrypted == null) {
+                result.put("value", JSONObject.NULL);
+            } else {
+                result.put("value", decrypt(encrypted));
+            }
+            call.resolve(result);
+        } catch (Exception exception) {
+            // Do not return cryptographic or device details to JavaScript/logs.
+            call.reject("secure_storage_unavailable");
+        }
+    }
+
+    @PluginMethod
+    public void setSession(PluginCall call) {
+        String value = call.getString("value");
+        if (value == null || value.isEmpty()
+                || value.getBytes(StandardCharsets.UTF_8).length > MAX_SESSION_BYTES) {
+            call.reject("invalid_session_payload");
+            return;
+        }
+
+        try {
+            String encrypted = encrypt(value);
+            boolean saved = preferences().edit()
+                    .putString(SESSION_KEY, encrypted)
+                    .commit();
+            if (!saved) {
+                call.reject("secure_storage_unavailable");
+                return;
+            }
+            call.resolve();
+        } catch (Exception exception) {
+            call.reject("secure_storage_unavailable");
+        }
+    }
+
+    @PluginMethod
+    public void clearSession(PluginCall call) {
+        try {
+            boolean removed = preferences().edit()
+                    .remove(SESSION_KEY)
+                    .commit();
+            if (!removed) {
+                call.reject("secure_storage_unavailable");
+                return;
+            }
+
+            KeyStore keyStore = loadKeyStore();
+            if (keyStore.containsAlias(KEYSTORE_ALIAS)) {
+                keyStore.deleteEntry(KEYSTORE_ALIAS);
+            }
+            call.resolve();
+        } catch (Exception exception) {
+            call.reject("secure_storage_unavailable");
+        }
+    }
+
+    private SharedPreferences preferences() {
+        return getContext().getSharedPreferences(
+                PREFERENCES_NAME,
+                Context.MODE_PRIVATE
+        );
+    }
+
+    private KeyStore loadKeyStore() throws Exception {
+        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+        keyStore.load(null);
+        return keyStore;
+    }
+
+    private SecretKey getOrCreateSecretKey() throws Exception {
+        KeyStore keyStore = loadKeyStore();
+        if (keyStore.containsAlias(KEYSTORE_ALIAS)) {
+            java.security.Key existing = keyStore.getKey(KEYSTORE_ALIAS, null);
+            if (!(existing instanceof SecretKey)) {
+                throw new IllegalStateException("Session encryption key is unavailable.");
+            }
+            return (SecretKey) existing;
+        }
+
+        KeyGenerator generator = KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES,
+                "AndroidKeyStore"
+        );
+        KeyGenParameterSpec specification = new KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT
+        )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
+                .build();
+        generator.init(specification);
+        return generator.generateKey();
+    }
+
+    private SecretKey getExistingSecretKey() throws Exception {
+        KeyStore keyStore = loadKeyStore();
+        java.security.Key existing = keyStore.getKey(KEYSTORE_ALIAS, null);
+        if (!(existing instanceof SecretKey)) {
+            throw new IllegalStateException("Session encryption key is unavailable.");
+        }
+        return (SecretKey) existing;
+    }
+
+    private String encrypt(String value) throws Exception {
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey());
+        cipher.updateAAD(ASSOCIATED_DATA.getBytes(StandardCharsets.UTF_8));
+
+        byte[] ciphertext = cipher.doFinal(value.getBytes(StandardCharsets.UTF_8));
+        String iv = Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP);
+        String payload = Base64.encodeToString(ciphertext, Base64.NO_WRAP);
+        return "v1:" + iv + ":" + payload;
+    }
+
+    private String decrypt(String encrypted) throws Exception {
+        String[] parts = encrypted.split(":", 3);
+        if (parts.length != 3 || !"v1".equals(parts[0])) {
+            throw new IllegalArgumentException("Invalid encrypted session format.");
+        }
+
+        byte[] iv = Base64.decode(parts[1], Base64.NO_WRAP);
+        byte[] ciphertext = Base64.decode(parts[2], Base64.NO_WRAP);
+        if (iv.length != 12 || ciphertext.length < 16
+                || ciphertext.length > MAX_SESSION_BYTES + 32) {
+            throw new IllegalArgumentException("Invalid encrypted session payload.");
+        }
+
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(
+                Cipher.DECRYPT_MODE,
+                getExistingSecretKey(),
+                new GCMParameterSpec(GCM_TAG_BITS, iv)
+        );
+        cipher.updateAAD(ASSOCIATED_DATA.getBytes(StandardCharsets.UTF_8));
+        byte[] plaintext = cipher.doFinal(ciphertext);
+        return new String(plaintext, StandardCharsets.UTF_8);
+    }
+}
+`
+
+fs.writeFileSync(nativePluginPath, nativePluginSource, 'utf8')
+
+if (!mainActivity.includes('registerPlugin(NavaNoteSecureSessionPlugin.class)')) {
+  if (!mainActivity.includes('import android.os.Bundle;')) {
+    mainActivity = mainActivity.replace(
+      packageMatch[0],
+      packageMatch[0] + '\n\nimport android.os.Bundle;'
+    )
+  }
+
+  const classHeader = /public\s+class\s+MainActivity\s+extends\s+BridgeActivity\s*\{/
+  if (!classHeader.test(mainActivity)) {
+    throw new Error('ساختار کلاس MainActivity برای ثبت افزونه امن شناخته نشد.')
+  }
+
+  mainActivity = mainActivity.replace(
+    classHeader,
+    `public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NavaNoteSecureSessionPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+`
+  )
+  fs.writeFileSync(mainActivityPath, mainActivity, 'utf8')
+}
+
+console.log(
+  'Android native session bridge installed: AES-GCM with AndroidKeyStore; ' +
+  'encrypted SharedPreferences excluded from cloud and device-transfer backup.'
+)
+
 console.log('Android notification permissions, transparent NavaNote mark, warm adaptive-icon background, status icon and sound installed.')

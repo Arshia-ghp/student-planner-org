@@ -3,7 +3,7 @@ name: Build NavaNote Android APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feature/backend-foundation]
     paths:
       - 'src/**'
       - 'public/**'
@@ -20,6 +20,10 @@ permissions:
 env:
   ANDROID_API_LEVEL: 36
   ANDROID_BUILD_TOOLS: 36.0.0
+  # Public API URL only. Leave empty until the production API is reachable.
+  VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+  # Set only after the web app is served from the exact trusted HTTPS origin.
+  VITE_WEB_SESSION_COOKIE_ORIGIN: ${{ vars.VITE_WEB_SESSION_COOKIE_ORIGIN }}
 
 jobs:
   build-apk:

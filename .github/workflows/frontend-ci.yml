@@ -1,0 +1,53 @@
+name: NavaNote Frontend CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/backend-foundation
+    paths:
+      - "src/**"
+      - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "index.html"
+      - "vite.config.ts"
+      - "tsconfig*.json"
+      - ".github/workflows/frontend-ci.yml"
+  pull_request:
+    paths:
+      - "src/**"
+      - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "index.html"
+      - "vite.config.ts"
+      - "tsconfig*.json"
+      - ".github/workflows/frontend-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    env:
+      # A public API base URL only; never put server secrets in VITE_* variables.
+      VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+      # Set only after the web app is served from the exact trusted HTTPS origin.
+      VITE_WEB_SESSION_COOKIE_ORIGIN: ${{ vars.VITE_WEB_SESSION_COOKIE_ORIGIN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript and Vite production build
+        run: npm run build

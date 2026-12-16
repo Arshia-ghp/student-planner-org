@@ -457,6 +457,422 @@ export function saveData(data: PlannerData): Promise<void> {
   return next
 }
 
+type SyncCursorRecord = {
+  schemaVersion: 1
+  accountId: string
+  cursor: string
+  savedAt: number
+}
+
+const DEVICE_KEY_RECORD = 'device-key-v1'
+
+function validCursor(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\\d{1,19}$/.test(value)) return false
+  try { return BigInt(value) <= 9223372036854775807n }
+  catch { return false }
+}
+
+function syncCursorRecordKey(accountId: string): string {
+  const normalized = accountId.trim()
+  if (!normalized || normalized.length > 128) {
+    throw new Error('شناسه حساب برای ذخیره وضعیت همگام‌سازی معتبر نیست.')
+  }
+  return `sync-cursor-v1:${normalized}`
+}
+
+/** Cursor is non-secret metadata and is stored separately for each account. */
+export async function loadSyncCursor(accountId: string): Promise<string> {
+  const key = syncCursorRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+
+  try {
+    const db = await openDatabase()
+    const value = await readRecord(db, key)
+    const indexedCursor = value && typeof value === 'object'
+      ? (value as Partial<SyncCursorRecord>)
+      : null
+    const indexedValue = indexedCursor?.schemaVersion === 1 &&
+      indexedCursor.accountId === accountId &&
+      validCursor(indexedCursor.cursor)
+      ? indexedCursor.cursor
+      : '0'
+
+    // If an IndexedDB write failed after planner data was saved, a newer
+    // fallback cursor must win; otherwise prefer the verified IndexedDB value.
+    let fallbackValue = '0'
+    try {
+      const fallback = localStorage.getItem(fallbackKey)
+      if (fallback && validCursor(fallback)) fallbackValue = fallback
+    } catch { /* IndexedDB remains usable when browser storage is restricted. */ }
+    const selected = BigInt(fallbackValue) > BigInt(indexedValue)
+      ? fallbackValue
+      : indexedValue
+
+    if (selected !== indexedValue) {
+      await writeRecord(db, key, {
+        schemaVersion: 1,
+        accountId,
+        cursor: selected,
+        savedAt: Date.now()
+      } satisfies SyncCursorRecord)
+      const verified = await readRecord(db, key) as Partial<SyncCursorRecord> | null
+      if (
+        !verified ||
+        verified.schemaVersion !== 1 ||
+        verified.accountId !== accountId ||
+        verified.cursor !== selected
+      ) throw new Error('تأیید بازیابی cursor همگام‌سازی ناموفق بود.')
+    }
+
+    if (selected !== '0') return selected
+    return '0'
+  } catch {
+    try {
+      const fallback = localStorage.getItem(fallbackKey)
+      return validCursor(fallback) ? fallback : '0'
+    } catch {
+      return '0'
+    }
+  }
+}
+
+/**
+ * Persist the cursor only after planner data has been saved successfully.
+ * Replaying a page is safe; advancing the cursor before saving its payload is not.
+ */
+export async function saveSyncCursor(accountId: string, cursor: string): Promise<void> {
+  if (!validCursor(cursor)) throw new Error('مقدار cursor همگام‌سازی معتبر نیست.')
+  const key = syncCursorRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+  const record: SyncCursorRecord = {
+    schemaVersion: 1,
+    accountId,
+    cursor,
+    savedAt: Date.now()
+  }
+
+  try {
+    const db = await openDatabase()
+    await writeRecord(db, key, record)
+    const verified = await readRecord(db, key) as Partial<SyncCursorRecord> | null
+    if (
+      !verified ||
+      verified.schemaVersion !== 1 ||
+      verified.accountId !== accountId ||
+      verified.cursor !== cursor
+    ) throw new Error('تأیید ذخیره cursor با خواندن مجدد ناموفق بود.')
+
+    try { localStorage.removeItem(fallbackKey) } catch { /* Optional fallback cleanup. */ }
+  } catch (error) {
+    try {
+      localStorage.setItem(fallbackKey, cursor)
+    } catch {
+      throw new Error(
+        'ذخیره وضعیت همگام‌سازی ناموفق بود؛ اطلاعات برنامه حذف نشده‌اند. ' +
+        (error instanceof Error ? error.message : '')
+      )
+    }
+  }
+}
+
+
+type SyncedSnapshotRecord = {
+  schemaVersion: 1
+  accountId: string
+  savedAt: number
+  payload: PlannerData
+}
+
+function syncedSnapshotRecordKey(accountId: string): string {
+  const normalized = accountId.trim()
+  if (!normalized || normalized.length > 128) {
+    throw new Error('شناسه حساب برای ثبت وضعیت همگام‌سازی معتبر نیست.')
+  }
+  return `synced-snapshot-v1:${normalized}`
+}
+
+function parseSyncedSnapshot(value: unknown, accountId: string): PlannerData | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Partial<SyncedSnapshotRecord>
+  if (
+    record.schemaVersion !== 1 ||
+    record.accountId !== accountId ||
+    typeof record.savedAt !== 'number' ||
+    !Number.isFinite(record.savedAt) ||
+    !record.payload
+  ) return null
+  return normalizePlannerData(record.payload)
+}
+
+/**
+ * Last acknowledged cloud state for this account on this installation.
+ * It is non-secret metadata used to calculate outbound deltas; it is never
+ * included in user backups or shared between accounts.
+ */
+export async function loadSyncedSnapshot(accountId: string): Promise<PlannerData | null> {
+  const key = syncedSnapshotRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+
+  try {
+    const db = await openDatabase()
+    const indexed = parseSyncedSnapshot(await readRecord(db, key), accountId)
+    if (indexed) return indexed
+
+    let fallback: PlannerData | null = null
+    try {
+      const raw = localStorage.getItem(fallbackKey)
+      fallback = raw ? parseSyncedSnapshot(JSON.parse(raw), accountId) : null
+    } catch { /* IndexedDB remains the primary metadata store. */ }
+
+    if (!fallback) return null
+
+    const record: SyncedSnapshotRecord = {
+      schemaVersion: 1,
+      accountId,
+      savedAt: Date.now(),
+      payload: fallback
+    }
+    await writeRecord(db, key, record)
+    const verified = parseSyncedSnapshot(await readRecord(db, key), accountId)
+    if (!verified || JSON.stringify(verified) !== JSON.stringify(fallback)) {
+      throw new Error('تأیید بازیابی وضعیت همگام‌سازی ناموفق بود.')
+    }
+    return verified
+  } catch {
+    try {
+      const raw = localStorage.getItem(fallbackKey)
+      return raw ? parseSyncedSnapshot(JSON.parse(raw), accountId) : null
+    } catch {
+      return null
+    }
+  }
+}
+
+export async function saveSyncedSnapshot(accountId: string, data: PlannerData): Promise<void> {
+  const key = syncedSnapshotRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+  const payload = normalizePlannerData(data)
+  if (!payload) throw new Error('داده برای ثبت وضعیت همگام‌سازی معتبر نیست.')
+
+  const record: SyncedSnapshotRecord = {
+    schemaVersion: 1,
+    accountId,
+    savedAt: Date.now(),
+    payload
+  }
+  let indexedError: unknown = null
+
+  try {
+    const db = await openDatabase()
+    await writeRecord(db, key, record)
+    const verified = parseSyncedSnapshot(await readRecord(db, key), accountId)
+    if (!verified || JSON.stringify(verified) !== JSON.stringify(payload)) {
+      throw new Error('تأیید ذخیره وضعیت همگام‌سازی با خواندن مجدد ناموفق بود.')
+    }
+    try { localStorage.removeItem(fallbackKey) } catch { /* IndexedDB is authoritative. */ }
+    return
+  } catch (error) {
+    indexedError = error
+  }
+
+  try {
+    localStorage.setItem(fallbackKey, JSON.stringify(record))
+    const verified = parseSyncedSnapshot(
+      JSON.parse(localStorage.getItem(fallbackKey) || 'null'),
+      accountId
+    )
+    if (!verified || JSON.stringify(verified) !== JSON.stringify(payload)) {
+      throw new Error('تأیید ذخیره جایگزین وضعیت همگام‌سازی ناموفق بود.')
+    }
+  } catch {
+    throw new Error(
+      'ذخیره وضعیت همگام‌سازی ناموفق بود؛ در اجرای بعدی ممکن است برخی موارد دوباره ارسال شوند. ' +
+      (indexedError instanceof Error ? indexedError.message : '')
+    )
+  }
+}
+
+type CloudBootstrapRecord = {
+  schemaVersion: 1
+  accountId: string
+  completedAt: number
+}
+
+function cloudBootstrapRecordKey(accountId: string): string {
+  const normalized = accountId.trim()
+  if (!normalized || normalized.length > 128) {
+    throw new Error('شناسه حساب برای ثبت وضعیت انتقال اولیه معتبر نیست.')
+  }
+  return `cloud-bootstrap-v1:${normalized}`
+}
+
+/**
+ * Initial legacy-to-cloud migration is device-local metadata. Each installation
+ * must complete its own bootstrap before automatic account sync takes over.
+ */
+export async function hasCompletedCloudBootstrap(accountId: string): Promise<boolean> {
+  const key = cloudBootstrapRecordKey(accountId)
+  const isComplete = (value: unknown): value is CloudBootstrapRecord => {
+    if (!value || typeof value !== 'object') return false
+    const record = value as Partial<CloudBootstrapRecord>
+    return record.schemaVersion === 1 &&
+      record.accountId === accountId &&
+      typeof record.completedAt === 'number' &&
+      Number.isFinite(record.completedAt) &&
+      record.completedAt > 0
+  }
+
+  try {
+    const db = await openDatabase()
+    const indexed = await readRecord(db, key)
+    if (isComplete(indexed)) return true
+
+    let fallback: unknown = null
+    try {
+      const raw = localStorage.getItem(`navanote-${key}`)
+      fallback = raw ? JSON.parse(raw) : null
+    } catch { /* IndexedDB remains the primary metadata store. */ }
+
+    if (!isComplete(fallback)) return false
+
+    await writeRecord(db, key, fallback)
+    const verified = await readRecord(db, key)
+    return isComplete(verified)
+  } catch {
+    try {
+      const raw = localStorage.getItem(`navanote-${key}`)
+      return isComplete(raw ? JSON.parse(raw) : null)
+    } catch {
+      return false
+    }
+  }
+}
+
+export async function markCloudBootstrapComplete(accountId: string): Promise<void> {
+  const key = cloudBootstrapRecordKey(accountId)
+  const record: CloudBootstrapRecord = {
+    schemaVersion: 1,
+    accountId,
+    completedAt: Date.now()
+  }
+  let indexedError: unknown = null
+
+  try {
+    const db = await openDatabase()
+    await writeRecord(db, key, record)
+    const verified = await readRecord(db, key)
+    if (
+      !verified ||
+      typeof verified !== 'object' ||
+      (verified as Partial<CloudBootstrapRecord>).schemaVersion !== 1 ||
+      (verified as Partial<CloudBootstrapRecord>).accountId !== accountId ||
+      (verified as Partial<CloudBootstrapRecord>).completedAt !== record.completedAt
+    ) {
+      throw new Error('تأیید ذخیره وضعیت انتقال اولیه ناموفق بود.')
+    }
+    return
+  } catch (error) {
+    indexedError = error
+  }
+
+  try {
+    localStorage.setItem(`navanote-${key}`, JSON.stringify(record))
+    const verified = JSON.parse(localStorage.getItem(`navanote-${key}`) || 'null') as unknown
+    if (
+      !verified ||
+      typeof verified !== 'object' ||
+      (verified as Partial<CloudBootstrapRecord>).schemaVersion !== 1 ||
+      (verified as Partial<CloudBootstrapRecord>).accountId !== accountId ||
+      (verified as Partial<CloudBootstrapRecord>).completedAt !== record.completedAt
+    ) {
+      throw new Error('تأیید ذخیره جایگزین انتقال اولیه ناموفق بود.')
+    }
+  } catch {
+    throw new Error(
+      'وضعیت انتقال اولیه ذخیره نشد؛ Sync خودکار فعال نشد. ' +
+      (indexedError instanceof Error ? indexedError.message : '')
+    )
+  }
+}
+
+/** Device identity is not a credential; it is a stable per-installation identifier. */
+const fallbackDeviceKey = 'navanote-device-key-v1'
+let deviceKeyPromise: Promise<string> | null = null
+
+function isValidDeviceKey(value: unknown): value is string {
+  return typeof value === 'string' && /^device_[A-Za-z0-9_-]{16,96}$/.test(value)
+}
+
+function createDeviceKey(): string {
+  if (!globalThis.crypto?.randomUUID) {
+    throw new Error('ساخت شناسه پایدار دستگاه در این محیط پشتیبانی نمی‌شود.')
+  }
+  return `device_${globalThis.crypto.randomUUID().replace(/-/g, '')}`
+}
+
+async function resolveDeviceKey(): Promise<string> {
+  try {
+    const db = await openDatabase()
+    // A single read-write transaction serializes competing tabs so they
+    // converge on the same installation identifier.
+    return await new Promise<string>((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, 'readwrite')
+      const store = transaction.objectStore(STORE_NAME)
+      const request = store.get(DEVICE_KEY_RECORD)
+      let selected: string | null = null
+      request.onsuccess = () => {
+        if (isValidDeviceKey(request.result)) {
+          selected = request.result
+          return
+        }
+
+        let recovered: string | null = null
+        try {
+          const value = localStorage.getItem(fallbackDeviceKey)
+          if (isValidDeviceKey(value)) recovered = value
+        } catch { /* Generate a new persistent identifier below. */ }
+
+        selected = recovered || createDeviceKey()
+        store.put(selected, DEVICE_KEY_RECORD)
+      }
+      request.onerror = () => reject(request.error || new Error('خواندن شناسه دستگاه ناموفق بود.'))
+      transaction.oncomplete = () => {
+        if (selected) resolve(selected)
+        else reject(new Error('تراکنش شناسه دستگاه بدون نتیجه پایان یافت.'))
+      }
+      transaction.onerror = () => reject(transaction.error || new Error('ذخیره شناسه دستگاه ناموفق بود.'))
+      transaction.onabort = () => reject(transaction.error || new Error('تراکنش شناسه دستگاه لغو شد.'))
+    })
+  } catch (error) {
+    try {
+      const current = localStorage.getItem(fallbackDeviceKey)
+      if (isValidDeviceKey(current)) return current
+
+      const generated = createDeviceKey()
+      localStorage.setItem(fallbackDeviceKey, generated)
+      if (localStorage.getItem(fallbackDeviceKey) !== generated) {
+        throw new Error('تأیید شناسه جایگزین دستگاه ناموفق بود.')
+      }
+      return generated
+    } catch {
+      throw new Error(
+        'ساخت یا ذخیره شناسه پایدار دستگاه ناموفق بود. ' +
+        (error instanceof Error ? error.message : '')
+      )
+    }
+  }
+}
+
+export function getOrCreateDeviceKey(): Promise<string> {
+  if (!deviceKeyPromise) {
+    deviceKeyPromise = resolveDeviceKey().catch(error => {
+      deviceKeyPromise = null
+      throw error
+    })
+  }
+  return deviceKeyPromise
+}
+
 export function mergeData(local: PlannerData, remote: PlannerData): PlannerData {
   const mergeList = <T extends {id:string; updatedAt:number; deleted?:boolean}>(a:T[], b:T[]) => {
     const map = new Map<string,T>()
