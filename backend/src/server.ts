@@ -12,6 +12,7 @@ const auth = (
 ) ? {
   otpPepper: config.otpPepper,
   accessTokenSecret: config.accessTokenSecret,
+  webSessionCookieOrigin: config.webSessionCookieOrigin,
   smsProvider
 } : undefined
 
