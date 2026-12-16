@@ -6,7 +6,8 @@ export type LoginSession = {
   ok: true
   tokenType: 'Bearer'
   accessToken: string
-  refreshToken: string
+  refreshToken?: string
+  refreshMode?: 'body' | 'cookie'
   accessExpiresInSeconds: number
   refreshExpiresInSeconds: number
   user: {
@@ -24,7 +25,8 @@ export type RefreshedSession = {
   ok: true
   tokenType: 'Bearer'
   accessToken: string
-  refreshToken: string
+  refreshToken?: string
+  refreshMode?: 'body' | 'cookie'
   accessExpiresInSeconds: number
   refreshExpiresInSeconds: number
 }
@@ -186,7 +188,7 @@ export class NavaNoteApi {
         headers,
         body: options.body === undefined ? undefined : JSON.stringify(options.body),
         cache: 'no-store',
-        credentials: 'omit',
+        credentials: 'include',
         redirect: 'error',
         signal: controller.signal
       })
@@ -260,17 +262,17 @@ export class NavaNoteApi {
     })
   }
 
-  refresh(refreshToken: string): Promise<RefreshedSession> {
+  refresh(refreshToken?: string): Promise<RefreshedSession> {
     return this.request('/v1/auth/refresh', {
       method: 'POST',
-      body: { refreshToken }
+      body: refreshToken ? { refreshToken } : undefined
     })
   }
 
-  logout(refreshToken: string): Promise<{ ok: true }> {
+  logout(refreshToken?: string): Promise<{ ok: true }> {
     return this.request('/v1/auth/logout', {
       method: 'POST',
-      body: { refreshToken }
+      body: refreshToken ? { refreshToken } : undefined
     })
   }
 
