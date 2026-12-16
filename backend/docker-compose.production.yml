@@ -36,7 +36,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       DATABASE_SSL: disable
       CORS_ORIGINS: ${CORS_ORIGINS:?Set CORS_ORIGINS in .env.production}
-      TRUST_PROXY_CIDRS: 172.29.0.0/24
+      # Only Caddy's fixed edge-network address may supply forwarded client IP headers.
+      TRUST_PROXY_CIDRS: 172.29.0.2/32
       RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-120}
       RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
       OTP_PEPPER: ${OTP_PEPPER:?Set OTP_PEPPER in .env.production}
@@ -78,7 +79,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks:
-      - edge
+      edge:
+        ipv4_address: 172.29.0.2
     security_opt:
       - no-new-privileges:true
     stop_grace_period: 30s

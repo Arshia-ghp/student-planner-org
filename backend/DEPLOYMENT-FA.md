@@ -95,7 +95,7 @@ ops/restore-postgres.sh /var/backups/navanote/navanote-YYYYMMDDTHHMMSSZ.dump
 - Never put database credentials, OTP pepper, SMS provider key, or access-token secret in a `VITE_*` variable.
 - Keep SSH key-based, disable password SSH after verifying key access, and apply security updates.
 - Restrict the firewall to SSH administration, TCP 80 and TCP 443.
-- The `TRUST_PROXY_CIDRS` value in Compose trusts only Caddy's isolated edge network.
+- Caddy has the fixed edge IP `172.29.0.2`; `TRUST_PROXY_CIDRS` trusts only `172.29.0.2/32`, not the entire edge network.
 - The app continues to use the old Google Apps Script sync until the new API has passed real two-device migration checks.
 - Web refresh-token storage remains memory-only. A browser session expires on page reload until an HttpOnly-cookie design on a same-site custom domain is implemented.
 
