@@ -33,6 +33,8 @@ type Props = {
   onDataChange: (data: PlannerData) => void
   onSessionChange: (active: boolean) => void
   onLegacySyncCredentialsRetired: () => void
+  legacySyncConfigured: boolean
+  ensureLegacySyncReady: () => Promise<boolean>
   legacySyncBusy: boolean
 }
 
@@ -195,6 +197,8 @@ export default function CloudAccountPanel({
   onDataChange,
   onSessionChange,
   onLegacySyncCredentialsRetired,
+  legacySyncConfigured,
+  ensureLegacySyncReady,
   legacySyncBusy
 }: Props) {
   const [session, setSession] = useState<NavaNoteAuthSession | null>(null)
@@ -212,6 +216,7 @@ export default function CloudAccountPanel({
   const [devicesBusy, setDevicesBusy] = useState(false)
   const syncInFlight = useRef(false)
   const autoBootstrapAttemptedFor = useRef<string | null>(null)
+  const legacySyncVerifiedFor = useRef<string | null>(null)
   const dataRef = useRef(data)
   dataRef.current = data
   const api = API_CONFIGURATION.api
@@ -450,12 +455,30 @@ export default function CloudAccountPanel({
     let bootstrapMarked = false
     syncInFlight.current = true
     setSyncBusy(true)
-    if (initialBootstrap) onSessionChange(true)
     setSyncMessage(initialBootstrap
-      ? 'در حال انتقال خودکار اطلاعات این دستگاه به حساب NavaNote…'
+      ? (legacySyncConfigured
+          ? 'در حال بررسی و دریافت آخرین اطلاعات فضای ابری قبلی…'
+          : 'در حال انتقال خودکار اطلاعات این دستگاه به حساب NavaNote…')
       : 'در حال همگام‌سازی با فضای ابری NavaNote…')
 
     try {
+      // If this installation previously used Sheets, reconcile it first.
+      // A failed legacy sync must never be mistaken for a completed migration.
+      if (
+        initialBootstrap &&
+        legacySyncVerifiedFor.current !== session.user.id
+      ) {
+        const legacyReady = await ensureLegacySyncReady()
+        if (!legacyReady) {
+          throw new Error(
+            'همگام‌سازی فضای ابری قبلی کامل نشد؛ اطلاعات این دستگاه هنوز به حساب جدید منتقل نشده است. ابتدا اتصال قبلی را بررسی و دوباره تلاش کن.'
+          )
+        }
+        legacySyncVerifiedFor.current = session.user.id
+      }
+
+      if (initialBootstrap) onSessionChange(true)
+
       let token = await navanoteSessionStore.getFreshAccessToken(api)
       let latestSession = await navanoteSessionStore.load()
       if (!latestSession || latestSession.user.id !== session.user.id) {
@@ -532,7 +555,7 @@ export default function CloudAccountPanel({
       syncInFlight.current = false
       setSyncBusy(false)
     }
-  }, [api, bootstrapComplete, session?.user.id, onDataChange, onSessionChange, onLegacySyncCredentialsRetired, publishSession])
+  }, [api, bootstrapComplete, session?.user.id, onDataChange, onSessionChange, onLegacySyncCredentialsRetired, ensureLegacySyncReady, legacySyncConfigured, publishSession])
 
   async function chooseConflictVersion(choice: 'keep_local' | 'keep_cloud') {
     if (!api || !session || !syncConflict || syncInFlight.current) return
@@ -649,6 +672,7 @@ export default function CloudAccountPanel({
       }
       await navanoteSessionStore.clear()
       autoBootstrapAttemptedFor.current = null
+      legacySyncVerifiedFor.current = null
       publishSession(null)
       setBootstrapComplete(false)
       setBootstrapReady(true)
@@ -676,6 +700,7 @@ export default function CloudAccountPanel({
       await api.logoutAll(token)
       await navanoteSessionStore.clear()
       autoBootstrapAttemptedFor.current = null
+      legacySyncVerifiedFor.current = null
       publishSession(null)
       setBootstrapComplete(false)
       setBootstrapReady(true)
