@@ -373,11 +373,12 @@ export default function App() {
   const legacySyncConfigured = Boolean(syncUrl.trim() && syncPin.trim())
   const ensureLegacySyncReady = useCallback(async (): Promise<boolean> => {
     if (!legacySyncConfigured) return true
-    if (syncReady) return true
+    // Always make one verified two-way pass immediately before first-party
+    // migration; syncReady may describe an older state from a previous edit.
     if (cloudAccountActiveRef.current || syncInFlight.current) return false
     const run = syncRunner.current
     return run ? await run('both') : false
-  }, [legacySyncConfigured, syncReady])
+  }, [legacySyncConfigured])
 
   // First sync when this device opens, then check every minute while visible.
   // Local edits are synchronized after a short debounce once the first merge succeeds.
