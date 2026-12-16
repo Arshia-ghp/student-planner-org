@@ -167,6 +167,13 @@ export function registerSyncRoutes(
     let acceptedCount = 0
     let ignoredCount = 0
     let lastChangeId: string | null = null
+    const results: Array<{
+      entityType: 'task' | 'class' | 'deadline'
+      recordId: string
+      status: 'accepted' | 'ignored' | 'unchanged'
+      serverVersion: string
+      payload: Record<string, unknown>
+    }> = []
 
     try {
       await client.query('BEGIN')
@@ -178,8 +185,9 @@ export function registerSyncRoutes(
       const prior = await client.query<{
         request_hash: Buffer
         change_id: string | null
+        response: Record<string, unknown>
       }>(
-        `SELECT request_hash, change_id
+        `SELECT request_hash, change_id, response
          FROM sync_operations
          WHERE user_id = $1 AND operation_id = $2`,
         [auth.userId, parsed.data.operationId]
@@ -196,11 +204,8 @@ export function registerSyncRoutes(
 
         await client.query('COMMIT')
         return reply.code(200).send({
-          ok: true,
-          duplicate: true,
-          acceptedCount: 0,
-          ignoredCount: 0,
-          cursor: prior.rows[0].change_id
+          ...prior.rows[0].response,
+          duplicate: true
         })
       }
 
@@ -224,12 +229,26 @@ export function registerSyncRoutes(
 
           if (incomingUpdatedAt < existingUpdatedAt) {
             ignoredCount += 1
+            results.push({
+              entityType: change.entityType,
+              recordId: change.recordId,
+              status: 'ignored',
+              serverVersion: current.server_version,
+              payload: current.payload
+            })
             continue
           }
 
           if (incomingUpdatedAt === existingUpdatedAt) {
             if (isDeepStrictEqual(incomingPayload, current.payload)) {
               ignoredCount += 1
+              results.push({
+                entityType: change.entityType,
+                recordId: change.recordId,
+                status: 'unchanged',
+                serverVersion: current.server_version,
+                payload: current.payload
+              })
               continue
             }
 
@@ -302,22 +321,34 @@ export function registerSyncRoutes(
 
         lastChangeId = event.rows[0]?.id ?? lastChangeId
         acceptedCount += 1
+        results.push({
+          entityType: change.entityType,
+          recordId: change.recordId,
+          status: 'accepted',
+          serverVersion: nextVersion,
+          payload: incomingPayload
+        })
       }
 
-      await client.query(
-        `INSERT INTO sync_operations (user_id, operation_id, request_hash, change_id)
-         VALUES ($1, $2, $3, $4)`,
-        [auth.userId, parsed.data.operationId, requestHash, lastChangeId]
-      )
-
-      await client.query('COMMIT')
-      return reply.code(200).send({
+      const responseBody = {
         ok: true,
         duplicate: false,
         acceptedCount,
         ignoredCount,
-        cursor: lastChangeId
-      })
+        cursor: lastChangeId,
+        results
+      }
+
+      await client.query(
+        `INSERT INTO sync_operations (
+           user_id, operation_id, request_hash, change_id, response
+         )
+         VALUES ($1, $2, $3, $4, $5::jsonb)`,
+        [auth.userId, parsed.data.operationId, requestHash, lastChangeId, JSON.stringify(responseBody)]
+      )
+
+      await client.query('COMMIT')
+      return reply.code(200).send(responseBody)
     } catch {
       await client.query('ROLLBACK').catch(() => undefined)
       request.log.error('Sync push transaction failed.')

@@ -219,13 +219,18 @@ describe('incremental planner sync', () => {
     const first = await push(user.accessToken, changes, operationId)
     expect(first.statusCode).toBe(200)
     expect(first.json().acceptedCount).toBe(1)
+    expect(first.json().results[0]).toMatchObject({
+      entityType: 'task', recordId: 'task-idempotent', status: 'accepted',
+      serverVersion: '1', payload: { title: 'Read digital logic chapter' }
+    })
 
     const duplicate = await push(user.accessToken, changes, operationId)
     expect(duplicate.statusCode).toBe(200)
     expect(duplicate.json()).toMatchObject({
       ok: true,
       duplicate: true,
-      acceptedCount: 0
+      acceptedCount: 1,
+      results: [{ entityType: 'task', recordId: 'task-idempotent', status: 'accepted', serverVersion: '1' }]
     })
 
     const changedBody = await push(
@@ -258,7 +263,8 @@ describe('incremental planner sync', () => {
     expect(stale.json()).toMatchObject({
       acceptedCount: 0,
       ignoredCount: 1,
-      cursor: null
+      cursor: null,
+      results: [{ entityType: 'task', recordId: 'task-conflict', status: 'ignored', serverVersion: '1', payload: { title: 'Read digital logic chapter' } }]
     })
 
     const tie = await push(
