@@ -92,6 +92,7 @@ describe('NavaNote secure session store', () => {
     expect(saved?.refreshToken).toBe('')
     expect(saved?.refreshMode).toBe('cookie')
     expect(saved?.accessToken).toBe(cookieRefreshed.accessToken)
+    await store.clear()
   })
 
   it('uses the native secure bridge on Android and round-trips one atomic session value', async () => {
