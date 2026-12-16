@@ -146,6 +146,7 @@ export default function CloudAccountPanel({
   const [devices, setDevices] = useState<ApiDevice[]>([])
   const [devicesBusy, setDevicesBusy] = useState(false)
   const syncInFlight = useRef(false)
+  const autoBootstrapAttemptedFor = useRef<string | null>(null)
   const dataRef = useRef(data)
   dataRef.current = data
   const api = API_CONFIGURATION.api
@@ -278,7 +279,7 @@ export default function CloudAccountPanel({
       setAccountMessage(
         completed
           ? 'ورود با موفقیت انجام شد. همگام‌سازی خودکار حساب فعال است.'
-          : 'ورود انجام شد. پیش از فعال‌سازی Sync خودکار، داده‌های دستگاه‌های فعلی را با فضای ابری قبلی تطبیق بده و انتقال اولیه را شروع کن.'
+          : 'ورود انجام شد. اطلاعات این دستگاه به‌صورت خودکار با حساب NavaNote همگام می‌شود.'
       )
     } catch (error) {
       setAccountMessage(errorMessage(error))
@@ -346,7 +347,7 @@ export default function CloudAccountPanel({
     setSyncBusy(true)
     if (initialBootstrap) onSessionChange(true)
     setSyncMessage(initialBootstrap
-      ? 'در حال انتقال اولیه؛ همگام‌سازی قدیمی در این فاصله متوقف شده است…'
+      ? 'در حال انتقال خودکار اطلاعات این دستگاه به حساب NavaNote…'
       : 'در حال همگام‌سازی با فضای ابری NavaNote…')
 
     try {
@@ -418,6 +419,38 @@ export default function CloudAccountPanel({
     }
   }, [api, bootstrapComplete, session?.user.id, onDataChange, onSessionChange, publishSession])
 
+  // First-time account bootstrap is automatic. Wait until any legacy sync
+  // already running on this installation has finished before taking over.
+  // A failed attempt is not looped; the user gets one simple retry action.
+  useEffect(() => {
+    const userId = session?.user.id
+    if (
+      !api ||
+      !userId ||
+      !bootstrapReady ||
+      bootstrapComplete ||
+      legacySyncBusy ||
+      syncBusy ||
+      autoBootstrapAttemptedFor.current === userId
+    ) return
+
+    const timer = window.setTimeout(() => {
+      if (syncInFlight.current || autoBootstrapAttemptedFor.current === userId) return
+      autoBootstrapAttemptedFor.current = userId
+      void syncNow()
+    }, 1500)
+
+    return () => window.clearTimeout(timer)
+  }, [
+    api,
+    session?.user.id,
+    bootstrapReady,
+    bootstrapComplete,
+    legacySyncBusy,
+    syncBusy,
+    syncNow
+  ])
+
   // First sync after login/restore, then periodically while the app is visible.
   useEffect(() => {
     if (!api || !session?.user.id || !bootstrapComplete) return
@@ -459,6 +492,7 @@ export default function CloudAccountPanel({
         await api.logout(stored.refreshToken).catch(() => undefined)
       }
       await navanoteSessionStore.clear()
+      autoBootstrapAttemptedFor.current = null
       publishSession(null)
       setBootstrapComplete(false)
       setBootstrapReady(true)
@@ -485,6 +519,7 @@ export default function CloudAccountPanel({
       const token = await getAccessToken()
       await api.logoutAll(token)
       await navanoteSessionStore.clear()
+      autoBootstrapAttemptedFor.current = null
       publishSession(null)
       setBootstrapComplete(false)
       setBootstrapReady(true)
@@ -541,32 +576,30 @@ export default function CloudAccountPanel({
               <span>در حال بررسی وضعیت انتقال این دستگاه…</span>
             </div>
           ) : !bootstrapComplete ? (
-            <div className="account-bootstrap">
-              <div className="account-bootstrap-title">
-                <ShieldCheck size={19}/>
-                <div>
-                  <b>انتقال اولیه به فضای ابری NavaNote</b>
-                  <small>پیش از شروع، آخرین اطلاعات دستگاه‌ها را با فضای ابری قبلی هماهنگ کن.</small>
-                </div>
-              </div>
-              <ol>
-                <li>روی گوشی و لپ‌تاپ‌هایی که هنوز از Google Sheets استفاده می‌کنند، یک همگام‌سازی دوطرفه انجام بده.</li>
-                <li>پس از کامل‌شدن آن، در هر دستگاهی که می‌خواهی به حساب NavaNote منتقل شود، دکمه زیر را بزن.</li>
-                <li>پس از انتقال موفق هر دستگاه، Sync خودکار NavaNote روی همان دستگاه فعال می‌شود. این مرحله را برای دستگاه‌های دیگر نیز انجام بده.</li>
-              </ol>
-              <div className="account-bootstrap-actions">
-                <button type="button" className="btn-primary" onClick={syncNow} disabled={syncBusy || legacySyncBusy || !api}>
-                  <RefreshCw size={16} className={syncBusy ? 'spin' : ''}/>
-                  {legacySyncBusy ? 'همگام‌سازی قبلی در حال اجراست…' : syncBusy ? 'در حال انتقال داده‌ها…' : 'شروع انتقال اولیه این دستگاه'}
-                </button>
-                <button type="button" className="btn-secondary" onClick={loadDevices} disabled={devicesBusy || !api}>
-                  <Users size={16}/>{devicesBusy ? 'در حال دریافت…' : 'مدیریت دستگاه‌ها'}
-                </button>
-                <button type="button" className="btn-secondary" onClick={logout} disabled={busy}>
-                  <LogOut size={16}/> خروج از حساب
-                </button>
-              </div>
-              <p className="account-bootstrap-footnote">تا پایان انتقال اولیه، همگام‌سازی قبلی Google Sheets روی این دستگاه فعال می‌ماند. اگر از Google Sheets استفاده نمی‌کنی، داده‌های محلی فعلی مبنای شروع قرار می‌گیرند.</p>
+            <div className="account-bootstrap account-bootstrap-loading" role="status" aria-live="polite">
+              {syncBusy || legacySyncBusy || !syncMessage ? (
+                <>
+                  <RefreshCw size={18} className="spin"/>
+                  <span>
+                    {legacySyncBusy
+                      ? 'در حال تکمیل ذخیره‌سازی قبلی این دستگاه…'
+                      : syncBusy
+                        ? 'در حال همگام‌سازی خودکار اطلاعات با حساب NavaNote…'
+                        : 'در حال آماده‌سازی همگام‌سازی خودکار…'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <AlertCircle size={18}/>
+                  <span>{syncMessage}</span>
+                  <button type="button" className="btn-primary" onClick={() => { autoBootstrapAttemptedFor.current = session?.user.id ?? null; void syncNow() }} disabled={!api}>
+                    <RefreshCw size={15}/> تلاش دوباره
+                  </button>
+                </>
+              )}
+              <button type="button" className="btn-secondary" onClick={logout} disabled={busy}>
+                <LogOut size={15}/> خروج از حساب
+              </button>
             </div>
           ) : (
             <div className="account-sync-actions">
