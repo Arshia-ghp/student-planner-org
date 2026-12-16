@@ -89,7 +89,7 @@ describe('NavaNote secure session store', () => {
     const store = new NavaNoteSessionStore()
     const expired = {
       ...createAuthSession(login),
-      accessExpiresAt: Date.now() - 1
+      accessExpiresAt: Date.now() - 120_000
     }
     expect(store.mode).toBe('memory-only')
     await store.save(expired)
