@@ -2,6 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { LocalNotifications, type LocalNotificationSchema } from '@capacitor/local-notifications'
 import type { Task } from './types'
 import { PRODUCT_NAME } from './brand'
+import { getTaskDueAt } from './taskTime'
 
 const CHANNEL_ID = 'planner-task-deadlines'
 const REMINDER_SOURCE = 'planner-task-reminder'
@@ -42,23 +43,6 @@ function stableNotificationId(taskId: string, leadHours: number): number {
     hash = Math.imul(hash, 16777619)
   }
   return ((hash >>> 0) % 2_000_000_000) + 1
-}
-
-function getTaskDueAt(task: Task): number | undefined {
-  // Older builds may have stored dueAt as a numeric timestamp or an ISO date string.
-  if (typeof task.dueAt === 'number' && Number.isFinite(task.dueAt) && task.dueAt > 0 && Number.isFinite(new Date(task.dueAt).getTime())) {
-    return task.dueAt
-  }
-  if (typeof task.dueAt === 'string' && task.dueAt.trim()) {
-    const numeric = Number(task.dueAt)
-    if (Number.isFinite(numeric) && numeric > 0 && Number.isFinite(new Date(numeric).getTime())) return numeric
-    const parsed = Date.parse(task.dueAt)
-    if (Number.isFinite(parsed) && Number.isFinite(new Date(parsed).getTime())) return parsed
-  }
-  if (!task.due) return undefined
-  const time = task.dueTime || '23:59'
-  const value = new Date(`${task.due}T${time}:00`).getTime()
-  return Number.isFinite(value) ? value : undefined
 }
 
 async function ensureChannel() {

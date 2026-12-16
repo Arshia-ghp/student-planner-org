@@ -9,6 +9,7 @@ import { days, emptyData, priorityRank } from './types'
 import { loadData, saveData, mergeData, normalizePlannerData, getStorageStatus, hasCompletedCloudBootstrap, type StorageStatus } from './storage'
 import { formatDate, formatPersianInput, formatPersianTime, gregorianToPersian, persianMonthLength, persianMonthName, persianMonthStartWeekday, persianToGregorian, persianDigits, persianWeekdays, remainingDays, todayLabel, todayISO } from './date'
 import { inspectLocalReminderStatus, requestLocalReminderPermissions, reconcileLocalTaskReminders, scheduleTestLocalNotification } from './localReminders'
+import { getTaskDueAt } from './taskTime'
 import { PRODUCT_NAME, PRODUCT_TAGLINE, PRODUCT_VERSION } from './brand'
 import CloudAccountPanel from './cloud/AccountPanel'
 import { NavaNoteApi } from './cloud/api'
@@ -288,17 +289,10 @@ export default function App() {
   const activeClasses = data.classes.filter(x=>!x.deleted)
   const activeDeadlines = data.deadlines.filter(x=>!x.deleted)
   const pending = activeTasks.filter(x=>!x.done)
-  const taskDueTimestamp = (value: Task['dueAt']): number => {
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value
-    if (typeof value === 'string' && value.trim()) {
-      const numeric = Number(value)
-      if (Number.isFinite(numeric) && numeric > 0) return numeric
-      const parsed = Date.parse(value)
-      if (Number.isFinite(parsed)) return parsed
-    }
-    return Number.MAX_SAFE_INTEGER
-  }
-  const sortedTasks = [...pending].sort((a,b)=>priorityRank[a.priority]-priorityRank[b.priority] || taskDueTimestamp(a.dueAt)-taskDueTimestamp(b.dueAt))
+  // Use the same compatibility rule as Android reminders: older records may
+  // have a due date but no dueAt timestamp.
+  const taskDueTimestamp = (task: Task): number => getTaskDueAt(task) ?? Number.MAX_SAFE_INTEGER
+  const sortedTasks = [...pending].sort((a,b)=>priorityRank[a.priority]-priorityRank[b.priority] || taskDueTimestamp(a)-taskDueTimestamp(b))
   // Dashboard shows every pending task due today through the next three calendar days.
   const nearTasks = pending.filter(task => task.due && remainingDays(task.due) >= 0 && remainingDays(task.due) <= 3)
     .sort((a,b) => remainingDays(a.due!) - remainingDays(b.due!) || priorityRank[a.priority] - priorityRank[b.priority] || taskDueTimestamp(a.dueAt) - taskDueTimestamp(b.dueAt))
