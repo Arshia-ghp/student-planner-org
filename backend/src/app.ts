@@ -16,6 +16,7 @@ type AuthOptions = {
   otpPepper: string
   accessTokenSecret: string
   smsProvider: SmsProvider
+  webSessionCookieOrigin?: string
 }
 
 type BuildAppOptions = {
