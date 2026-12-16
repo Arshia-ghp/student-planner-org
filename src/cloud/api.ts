@@ -260,6 +260,7 @@ export class NavaNoteApi {
     deviceKey: string
     platform: ApiPlatform
     displayName?: string
+    cookieSession?: boolean
   }): Promise<LoginSession> {
     return this.request('/v1/auth/otp/verify', {
       method: 'POST',
