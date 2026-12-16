@@ -478,18 +478,21 @@ export function registerAuthRoutes(
 
   app.post('/v1/auth/refresh', async (request, reply) => {
     const parsed = refreshSchema.safeParse(request.body ?? {})
-    if (!parsed.success) return rejectRefresh()
+    if (!parsed.success) {
+      if (isTrustedWebOrigin(request, options)) clearWebRefreshCookie(reply)
+      return invalidRefresh(reply)
+    }
 
     const credential = refreshCredential(request, options, parsed.data.refreshToken)
+    const rejectRefresh = () => {
+      if (credential.cookieMode) clearWebRefreshCookie(reply)
+      return invalidRefresh(reply)
+    }
     if (!credential.token || !isRefreshTokenFormatValid(credential.token)) {
       if (isTrustedWebOrigin(request, options)) clearWebRefreshCookie(reply)
       return rejectRefresh()
     }
     const refreshToken = credential.token
-    const rejectRefresh = () => {
-      if (credential.cookieMode) clearWebRefreshCookie(reply)
-      return rejectRefresh()
-    }
 
     const client = await pool.connect()
     try {
