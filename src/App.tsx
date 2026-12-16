@@ -295,7 +295,7 @@ export default function App() {
   const sortedTasks = [...pending].sort((a,b)=>priorityRank[a.priority]-priorityRank[b.priority] || taskDueTimestamp(a)-taskDueTimestamp(b))
   // Dashboard shows every pending task due today through the next three calendar days.
   const nearTasks = pending.filter(task => task.due && remainingDays(task.due) >= 0 && remainingDays(task.due) <= 3)
-    .sort((a,b) => remainingDays(a.due!) - remainingDays(b.due!) || priorityRank[a.priority] - priorityRank[b.priority] || taskDueTimestamp(a.dueAt) - taskDueTimestamp(b.dueAt))
+    .sort((a,b) => remainingDays(a.due!) - remainingDays(b.due!) || priorityRank[a.priority] - priorityRank[b.priority] || taskDueTimestamp(a) - taskDueTimestamp(b))
   const sortedDeadlines = [...activeDeadlines].sort((a,b)=>a.date.localeCompare(b.date))
   const futureDeadlines = sortedDeadlines.filter(x=>remainingDays(x.date)>=0)
   const pastDeadlines = sortedDeadlines.filter(x=>remainingDays(x.date)<0).sort((a,b)=>b.date.localeCompare(a.date))
