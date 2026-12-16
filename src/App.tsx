@@ -335,9 +335,16 @@ export default function App() {
     syncInFlight.current = true
     setBusy(true)
     setSyncState('در حال همگام‌سازی…')
-    localStorage.setItem('planner-sync-url',syncUrl.trim())
-    localStorage.setItem('planner-sync-pin',syncPin.trim())
     try {
+      // Storage persistence is best-effort; an unavailable localStorage must
+      // not strand the sync lock or block the in-memory request.
+      try {
+        localStorage.setItem('planner-sync-url',syncUrl.trim())
+        localStorage.setItem('planner-sync-pin',syncPin.trim())
+      } catch {
+        // The current form state remains usable for this sync attempt.
+      }
+
       if(direction==='push') {
         await postRemoteData(syncUrl.trim(), syncPin.trim(), data)
         const check=await getRemoteData(syncUrl.trim(), syncPin.trim())
