@@ -54,9 +54,32 @@ describe('NavaNote API client', () => {
     expect(fetcher).toHaveBeenCalledOnce()
     const [url, init] = fetcher.mock.calls[0]
     expect(String(url)).toBe('https://api.example.test/v1/auth/otp/request')
-    expect(init?.credentials).toBe('omit')
+    expect(init?.credentials).toBe('include')
     expect(init?.cache).toBe('no-store')
     expect(JSON.parse(String(init?.body))).toEqual({ phone: '09123456789' })
+  })
+
+  it('sends cookie refresh requests without exposing a refresh token in the request body', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        ok: true,
+        tokenType: 'Bearer',
+        refreshMode: 'cookie',
+        accessToken: 'access-token-value-that-is-long-enough',
+        accessExpiresInSeconds: 900,
+        refreshExpiresInSeconds: 2592000
+      })
+    )
+    const api = new NavaNoteApi('https://api.example.test', fetcher)
+
+    const refreshed = await api.refresh()
+
+    expect(refreshed.refreshMode).toBe('cookie')
+    const [url, init] = fetcher.mock.calls[0]
+    expect(String(url)).toBe('https://api.example.test/v1/auth/refresh')
+    expect(init?.method).toBe('POST')
+    expect(init?.credentials).toBe('include')
+    expect(init?.body).toBeUndefined()
   })
 
   it('rejects insecure non-local API URLs', () => {
