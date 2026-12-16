@@ -77,7 +77,7 @@ Access Token کوتاه‌عمر است و Refresh Token چرخشی است. refr
 پس از انتخاب میزبان و استقرار Backend، مقدار `VITE_API_BASE_URL` در GitHub Actions/محیط build به‌عنوان نشانی عمومی API تنظیم می‌شود. هیچ secret سمت سرور نباید در متغیرهای `VITE_*` قرار گیرد.
 
 پس از آن:
-1. استقرار API و SMS واقعی، سپس مقداردهی Repository Variable با نام `VITE_API_BASE_URL` و build مجدد.
+1. استقرار API و SMS واقعی، سپس مقداردهی Repository Variable با نام `VITE_API_BASE_URL` و build مجدد وب و Android.
 2. انتقال نشست مرورگر به HttpOnly Secure Cookie پس از راه‌اندازی دامنه اختصاصی هم‌سایت؛ وب فعلاً memory-only است.
 3. آزمون دو دستگاه با یک حساب، دو حساب مستقل، قطع اینترنت وسط push/pull و بازیابی پس از بسته‌شدن اجباری برنامه.
 4. مهاجرت آزمایشی Google Sheets و مقایسه تعداد/شناسه رکوردها پیش از خاموش‌کردن مسیر قدیمی.

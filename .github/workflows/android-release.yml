@@ -12,6 +12,8 @@ permissions:
 env:
   ANDROID_API_LEVEL: 36
   ANDROID_BUILD_TOOLS: 36.0.0
+  # Public API URL only. Never pass server secrets to Vite.
+  VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
 
 jobs:
   build-release:
