@@ -29,7 +29,7 @@ export class KavenegarSmsProvider implements SmsProvider {
     private readonly config: KavenegarSmsConfig,
     private readonly fetcher: FetchLike = fetch
   ) {
-    if (!config.apiKey.trim() || !/^[A-Za-z0-9-]+$/.test(config.templateName)) {
+    if (!config.apiKey.trim() || !/^[A-Za-z0-9_-]+$/.test(config.templateName)) {
       throw new Error('Kavenegar API key and a valid approved OTP template are required.')
     }
     this.timeoutMs = config.timeoutMs ?? 10000
