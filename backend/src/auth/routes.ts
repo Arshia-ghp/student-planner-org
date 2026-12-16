@@ -34,7 +34,8 @@ const verifyOtpSchema = z.object({
   code: z.string().trim().min(1).max(12),
   deviceKey: z.string().regex(/^[A-Za-z0-9_-]{16,128}$/),
   platform: z.enum(['web', 'android']),
-  displayName: z.string().trim().max(80).optional()
+  displayName: z.string().trim().max(80).optional(),
+  cookieSession: z.boolean().optional()
 })
 
 const refreshSchema = z.object({
@@ -444,6 +445,7 @@ export function registerAuthRoutes(
       await client.query('COMMIT')
 
       const useWebCookie = parsed.data.platform === 'web' &&
+        parsed.data.cookieSession === true &&
         isTrustedWebOrigin(request, options)
       if (useWebCookie) {
         setWebRefreshCookie(reply, refreshToken, REFRESH_TOKEN_TTL_SECONDS)
