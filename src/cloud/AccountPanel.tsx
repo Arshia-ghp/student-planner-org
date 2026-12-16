@@ -32,6 +32,7 @@ type Props = {
   data: PlannerData
   onDataChange: (data: PlannerData) => void
   onSessionChange: (active: boolean) => void
+  onLegacySyncCredentialsRetired: () => void
   legacySyncBusy: boolean
 }
 
@@ -193,6 +194,7 @@ export default function CloudAccountPanel({
   data,
   onDataChange,
   onSessionChange,
+  onLegacySyncCredentialsRetired,
   legacySyncBusy
 }: Props) {
   const [session, setSession] = useState<NavaNoteAuthSession | null>(null)
@@ -505,6 +507,7 @@ export default function CloudAccountPanel({
       // Once the first-party account sync is confirmed, the retired Sheets
       // endpoint and PIN are no longer needed on this installation.
       clearLegacySyncCredentials()
+      onLegacySyncCredentialsRetired()
       publishSession(await navanoteSessionStore.load())
       setSyncMessage(
         `همگام‌سازی انجام شد؛ ${result.sent} تغییر ارسال و ${result.received} تغییر از دستگاه‌های دیگر دریافت شد.`
@@ -529,7 +532,7 @@ export default function CloudAccountPanel({
       syncInFlight.current = false
       setSyncBusy(false)
     }
-  }, [api, bootstrapComplete, session?.user.id, onDataChange, onSessionChange, publishSession])
+  }, [api, bootstrapComplete, session?.user.id, onDataChange, onSessionChange, onLegacySyncCredentialsRetired, publishSession])
 
   async function chooseConflictVersion(choice: 'keep_local' | 'keep_cloud') {
     if (!api || !session || !syncConflict || syncInFlight.current) return
