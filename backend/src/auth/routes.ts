@@ -38,13 +38,14 @@ const verifyOtpSchema = z.object({
 })
 
 const refreshSchema = z.object({
-  refreshToken: z.string().min(40).max(64)
-})
+  refreshToken: z.string().min(40).max(64).optional()
+}).strict()
 
 type AuthRouteOptions = {
   otpPepper: string
   accessTokenSecret: string
   smsProvider: SmsProvider
+  webSessionCookieOrigin?: string
 }
 
 type OtpChallengeRow = {
@@ -84,6 +85,61 @@ function invalidOtp(reply: FastifyReply) {
 
 function invalidRefresh(reply: FastifyReply) {
   return reply.code(401).send({ ok: false, error: 'invalid_session' })
+}
+
+const WEB_REFRESH_COOKIE_NAME = '__Host-navanote_refresh'
+
+function isTrustedWebOrigin(
+  request: { headers: { origin?: string } },
+  options: AuthRouteOptions
+): boolean {
+  return Boolean(
+    options.webSessionCookieOrigin &&
+    request.headers.origin === options.webSessionCookieOrigin
+  )
+}
+
+function readWebRefreshCookie(request: { headers: { cookie?: string } }): string | null {
+  const cookieHeader = request.headers.cookie
+  if (!cookieHeader) return null
+
+  for (const part of cookieHeader.split(';')) {
+    const separator = part.indexOf('=')
+    if (separator < 0) continue
+    const name = part.slice(0, separator).trim()
+    if (name !== WEB_REFRESH_COOKIE_NAME) continue
+    try {
+      return decodeURIComponent(part.slice(separator + 1).trim()) || null
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+function setWebRefreshCookie(reply: FastifyReply, token: string, maxAgeSeconds: number) {
+  reply.header(
+    'Set-Cookie',
+    `${WEB_REFRESH_COOKIE_NAME}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${Math.max(0, Math.floor(maxAgeSeconds))}`
+  )
+}
+
+function clearWebRefreshCookie(reply: FastifyReply) {
+  reply.header(
+    'Set-Cookie',
+    `${WEB_REFRESH_COOKIE_NAME}=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0`
+  )
+}
+
+function refreshCredential(
+  request: { headers: { cookie?: string; origin?: string } },
+  options: AuthRouteOptions,
+  bodyToken?: string
+): { token: string | null; cookieMode: boolean } {
+  if (bodyToken) return { token: bodyToken, cookieMode: false }
+  if (!isTrustedWebOrigin(request, options)) return { token: null, cookieMode: false }
+  const cookieToken = readWebRefreshCookie(request)
+  return { token: cookieToken, cookieMode: Boolean(cookieToken) }
 }
 
 export function registerAuthRoutes(
@@ -387,11 +443,18 @@ export function registerAuthRoutes(
 
       await client.query('COMMIT')
 
+      const useWebCookie = parsed.data.platform === 'web' &&
+        isTrustedWebOrigin(request, options)
+      if (useWebCookie) {
+        setWebRefreshCookie(reply, refreshToken, REFRESH_TOKEN_TTL_SECONDS)
+      }
+
       return reply.code(200).send({
         ok: true,
         tokenType: 'Bearer',
+        refreshMode: useWebCookie ? 'cookie' : 'body',
         accessToken,
-        refreshToken,
+        ...(useWebCookie ? {} : { refreshToken }),
         accessExpiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
         refreshExpiresInSeconds: REFRESH_TOKEN_TTL_SECONDS,
         user: {
@@ -414,13 +477,15 @@ export function registerAuthRoutes(
   })
 
   app.post('/v1/auth/refresh', async (request, reply) => {
-    const parsed = refreshSchema.safeParse(request.body)
-    if (
-      !parsed.success ||
-      !isRefreshTokenFormatValid(parsed.data.refreshToken)
-    ) {
+    const parsed = refreshSchema.safeParse(request.body ?? {})
+    if (!parsed.success) return invalidRefresh(reply)
+
+    const credential = refreshCredential(request, options, parsed.data.refreshToken)
+    if (!credential.token || !isRefreshTokenFormatValid(credential.token)) {
+      if (isTrustedWebOrigin(request, options)) clearWebRefreshCookie(reply)
       return invalidRefresh(reply)
     }
+    const refreshToken = credential.token
 
     const client = await pool.connect()
     try {
@@ -434,7 +499,7 @@ export function registerAuthRoutes(
          JOIN app_users u ON u.id = s.user_id
          WHERE s.token_hash = $1
          FOR UPDATE OF u`,
-        [hashRefreshToken(parsed.data.refreshToken)]
+        [hashRefreshToken(refreshToken)]
       )
       const owner = ownerResult.rows[0]
       if (!owner) {
@@ -464,7 +529,7 @@ export function registerAuthRoutes(
          JOIN user_devices d ON d.id = s.device_id
          WHERE s.token_hash = $1
          FOR UPDATE OF s`,
-        [hashRefreshToken(parsed.data.refreshToken)]
+        [hashRefreshToken(refreshToken)]
       )
       const session = sessionResult.rows[0]
 
@@ -545,11 +610,16 @@ export function registerAuthRoutes(
         (new Date(session.family_issued_at).getTime() + REFRESH_FAMILY_MAX_AGE_SECONDS * 1000 - Date.now()) / 1000
       ))
 
+      if (credential.cookieMode) {
+        setWebRefreshCookie(reply, nextRefreshToken, Math.min(REFRESH_TOKEN_TTL_SECONDS, familyRemainingSeconds))
+      }
+
       return reply.code(200).send({
         ok: true,
         tokenType: 'Bearer',
+        refreshMode: credential.cookieMode ? 'cookie' : 'body',
         accessToken,
-        refreshToken: nextRefreshToken,
+        ...(credential.cookieMode ? {} : { refreshToken: nextRefreshToken }),
         accessExpiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
         refreshExpiresInSeconds: Math.min(REFRESH_TOKEN_TTL_SECONDS, familyRemainingSeconds)
       })
@@ -706,6 +776,7 @@ export function registerAuthRoutes(
       )
 
       await client.query('COMMIT')
+      if (isTrustedWebOrigin(request, options)) clearWebRefreshCookie(reply)
       return { ok: true }
     } catch {
       await client.query('ROLLBACK').catch(() => undefined)
@@ -717,13 +788,15 @@ export function registerAuthRoutes(
   })
 
   app.post('/v1/auth/logout', async (request, reply) => {
-    const parsed = refreshSchema.safeParse(request.body)
-    if (
-      !parsed.success ||
-      !isRefreshTokenFormatValid(parsed.data.refreshToken)
-    ) {
+    const parsed = refreshSchema.safeParse(request.body ?? {})
+    if (!parsed.success) return invalidRefresh(reply)
+
+    const credential = refreshCredential(request, options, parsed.data.refreshToken)
+    if (!credential.token || !isRefreshTokenFormatValid(credential.token)) {
+      if (isTrustedWebOrigin(request, options)) clearWebRefreshCookie(reply)
       return invalidRefresh(reply)
     }
+    const refreshToken = credential.token
 
     // Serialize logout with refresh on the original session row. Read the
     // family in one statement, then revoke it in a second statement so a
@@ -737,7 +810,7 @@ export function registerAuthRoutes(
          FROM auth_refresh_sessions
          WHERE token_hash = $1
          FOR UPDATE`,
-        [hashRefreshToken(parsed.data.refreshToken)]
+        [hashRefreshToken(refreshToken)]
       )
 
       const familyId = target.rows[0]?.family_id
@@ -760,6 +833,7 @@ export function registerAuthRoutes(
       client.release()
     }
 
+    if (credential.cookieMode) clearWebRefreshCookie(reply)
     return reply.code(200).send({ ok: true })
   })
 }
