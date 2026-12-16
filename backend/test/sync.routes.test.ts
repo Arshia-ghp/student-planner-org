@@ -362,7 +362,7 @@ describe('incremental planner sync', () => {
 
     const removed = await push(
       user.accessToken,
-      [task('task-deleted', timestamp + 1, { deleted: true })]
+      [task('task-deleted', Date.now() + 1000, { deleted: true })]
     )
     expect(removed.statusCode).toBe(200)
 
