@@ -1,0 +1,464 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Capacitor } from '@capacitor/core'
+import {
+  AlertCircle,
+  Cloud,
+  LogOut,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  UserRound,
+  Users,
+  X
+} from 'lucide-react'
+import type { PlannerData } from '../types'
+import { getOrCreateDeviceKey } from '../storage'
+import { NavaNoteApi, NavaNoteApiError, type ApiDevice } from './api'
+import {
+  createAuthSession,
+  navanoteSessionStore,
+  SessionStoreError,
+  type NavaNoteAuthSession
+} from './session-store'
+import { syncPlannerDataAndPersist } from './sync'
+import './account.css'
+
+type Props = {
+  data: PlannerData
+  onDataChange: (data: PlannerData) => void
+  onSessionChange: (active: boolean) => void
+}
+
+type ApiConfiguration = {
+  api: NavaNoteApi | null
+  message: string
+}
+
+function configureApi(): ApiConfiguration {
+  const baseUrl = import.meta.env.VITE_API_BASE_URL?.trim()
+  if (!baseUrl) {
+    return {
+      api: null,
+      message: 'سرور حساب کاربری هنوز مستقر نشده است. تا آن زمان، ذخیره‌سازی محلی و اتصال ابری فعلی بدون تغییر فعال می‌مانند.'
+    }
+  }
+
+  try {
+    return { api: new NavaNoteApi(baseUrl), message: '' }
+  } catch (error) {
+    return {
+      api: null,
+      message: error instanceof Error ? error.message : 'نشانی سرور NavaNote معتبر نیست.'
+    }
+  }
+}
+
+const API_CONFIGURATION = configureApi()
+
+function errorMessage(error: unknown): string {
+  if (error instanceof NavaNoteApiError) {
+    switch (error.code) {
+      case 'otp_rate_limited':
+        return `درخواست کد زیاد بوده است. ${error.retryAfterSeconds ? `پس از ${error.retryAfterSeconds} ثانیه دوباره امتحان کن.` : 'کمی بعد دوباره امتحان کن.'}`
+      case 'invalid_or_expired_code':
+        return 'کد واردشده اشتباه است یا اعتبارش تمام شده است.'
+      case 'otp_delivery_failed':
+        return 'ارسال پیامک انجام نشد. موجودی و وضعیت قالب پیامک باید بررسی شود.'
+      case 'account_unavailable':
+        return 'این حساب در حال حاضر قابل ورود نیست.'
+      case 'network_error':
+      case 'request_timeout':
+        return 'ارتباط با سرور برقرار نشد. اینترنت یا دسترسی به سرور را بررسی کن.'
+      case 'invalid_session':
+        return 'نشست معتبر نیست؛ دوباره با شماره موبایل وارد شو.'
+      case 'record_conflict':
+        return 'برای یکی از موارد برنامه تعارض هم‌زمان رخ داده است. هیچ داده‌ای به‌صورت خودکار حذف نشد.'
+      default:
+        return 'عملیات ناموفق بود. کد خطا: ' + error.code
+    }
+  }
+
+  if (error instanceof SessionStoreError) return error.message
+  if (error instanceof Error) return error.message
+  return 'خطای پیش‌بینی‌نشده رخ داد.'
+}
+
+function maskPhone(phone: string): string {
+  if (phone.length < 7) return phone
+  return `${phone.slice(0, 4)}••••${phone.slice(-3)}`
+}
+
+function isAndroid(): boolean {
+  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
+}
+
+export default function CloudAccountPanel({
+  data,
+  onDataChange,
+  onSessionChange
+}: Props) {
+  const [session, setSession] = useState<NavaNoteAuthSession | null>(null)
+  const [phone, setPhone] = useState('')
+  const [otp, setOtp] = useState('')
+  const [otpRequested, setOtpRequested] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [syncBusy, setSyncBusy] = useState(false)
+  const [accountMessage, setAccountMessage] = useState('')
+  const [syncMessage, setSyncMessage] = useState('')
+  const [devices, setDevices] = useState<ApiDevice[]>([])
+  const [devicesBusy, setDevicesBusy] = useState(false)
+  const api = API_CONFIGURATION.api
+
+  const publishSession = useCallback((next: NavaNoteAuthSession | null) => {
+    setSession(next)
+    onSessionChange(Boolean(next))
+  }, [onSessionChange])
+
+  useEffect(() => {
+    let active = true
+
+    async function restoreSession() {
+      try {
+        const stored = await navanoteSessionStore.load()
+        if (!active) return
+
+        publishSession(stored)
+        if (!stored || !api) return
+
+        try {
+          await navanoteSessionStore.getFreshAccessToken(api)
+          const latest = await navanoteSessionStore.load()
+          if (active) publishSession(latest)
+        } catch (error) {
+          const latest = await navanoteSessionStore.load().catch(() => null)
+          if (active && !latest) {
+            publishSession(null)
+            setAccountMessage(errorMessage(error))
+          } else if (active) {
+            publishSession(latest)
+            setAccountMessage('حساب روی دستگاه ذخیره است، اما بررسی آنلاین نشست انجام نشد. برای همگام‌سازی اتصال اینترنت را بررسی کن.')
+          }
+        }
+      } catch (error) {
+        if (active) setAccountMessage(errorMessage(error))
+      }
+    }
+
+    void restoreSession()
+    return () => { active = false }
+  }, [api, publishSession])
+
+  async function sendOtpRequest() {
+    if (!api || busy) return
+
+    setBusy(true)
+    setAccountMessage('')
+    try {
+      await api.requestOtp(phone.trim())
+      setOtpRequested(true)
+      setOtp('')
+      setAccountMessage('کد ورود ارسال شد. کد را فقط در همین برنامه وارد کن.')
+    } catch (error) {
+      setAccountMessage(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function requestOtp(event: FormEvent) {
+    event.preventDefault()
+    await sendOtpRequest()
+  }
+
+  async function verifyOtp(event: FormEvent) {
+    event.preventDefault()
+    if (!api || busy) return
+
+    setBusy(true)
+    setAccountMessage('')
+    try {
+      const deviceKey = await getOrCreateDeviceKey()
+      const platform = isAndroid() ? 'android' : 'web'
+      const login = await api.verifyOtp({
+        phone: phone.trim(),
+        code: otp.trim(),
+        deviceKey,
+        platform,
+        displayName: isAndroid() ? 'گوشی NavaNote' : 'مرورگر NavaNote'
+      })
+
+      const nextSession = createAuthSession(login)
+      try {
+        await navanoteSessionStore.save(nextSession)
+      } catch (storageError) {
+        await api.logout(login.refreshToken).catch(() => undefined)
+        throw storageError
+      }
+
+      const saved = await navanoteSessionStore.load()
+      publishSession(saved)
+      setOtpRequested(false)
+      setOtp('')
+      setAccountMessage('ورود با موفقیت انجام شد. اطلاعات برنامه همچنان ابتدا روی همین دستگاه ذخیره می‌شوند.')
+    } catch (error) {
+      setAccountMessage(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function getAccessToken(): Promise<string> {
+    if (!api) throw new Error('سرور NavaNote هنوز پیکربندی نشده است.')
+    const token = await navanoteSessionStore.getFreshAccessToken(api)
+    publishSession(await navanoteSessionStore.load())
+    return token
+  }
+
+  async function loadDevices() {
+    if (!api || !session || devicesBusy) return
+    setDevicesBusy(true)
+    try {
+      const token = await getAccessToken()
+      const result = await api.devices(token)
+      setDevices(result.devices)
+      setAccountMessage('فهرست دستگاه‌های فعال به‌روز شد.')
+    } catch (error) {
+      setAccountMessage(errorMessage(error))
+    } finally {
+      setDevicesBusy(false)
+    }
+  }
+
+  async function revokeDevice(device: ApiDevice) {
+    if (!api || !session || device.current || busy) return
+    const approved = window.confirm(`دسترسی دستگاه «${device.displayName || device.platform}» لغو شود؟`)
+    if (!approved) return
+
+    setBusy(true)
+    try {
+      const token = await getAccessToken()
+      await api.revokeDevice(token, device.id)
+      setDevices(current => current.filter(item => item.id !== device.id))
+      setAccountMessage('دسترسی دستگاه لغو شد.')
+    } catch (error) {
+      setAccountMessage(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function syncNow() {
+    if (!api || !session || syncBusy) return
+    setSyncBusy(true)
+    setSyncMessage('در حال همگام‌سازی با فضای ابری NavaNote…')
+    try {
+      const token = await getAccessToken()
+      const latestSession = await navanoteSessionStore.load()
+      if (!latestSession) throw new SessionStoreError('نشست حساب پیدا نشد؛ دوباره وارد شو.')
+
+      const result = await syncPlannerDataAndPersist(
+        api,
+        latestSession.user.id,
+        token,
+        data
+      )
+
+      onDataChange(result.data)
+      publishSession(await navanoteSessionStore.load())
+      setSyncMessage(
+        `همگام‌سازی انجام شد؛ ${result.sent} تغییر ارسال و ${result.received} تغییر از دستگاه‌های دیگر دریافت شد.`
+      )
+    } catch (error) {
+      setSyncMessage(errorMessage(error))
+      const latest = await navanoteSessionStore.load().catch(() => null)
+      publishSession(latest)
+    } finally {
+      setSyncBusy(false)
+    }
+  }
+
+  async function logout() {
+    if (busy) return
+    setBusy(true)
+    setAccountMessage('')
+    try {
+      const stored = await navanoteSessionStore.load()
+      if (stored && api) {
+        await api.logout(stored.refreshToken).catch(() => undefined)
+      }
+      await navanoteSessionStore.clear()
+      publishSession(null)
+      setDevices([])
+      setSyncMessage('')
+      setOtpRequested(false)
+      setOtp('')
+      setAccountMessage('از حساب این دستگاه خارج شدی. اطلاعات محلی NavaNote حذف نشده‌اند.')
+    } catch (error) {
+      setAccountMessage(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function logoutAll() {
+    if (!api || !session || busy) return
+    const approved = window.confirm('تمام دستگاه‌های متصل به این حساب از حساب خارج شوند؟')
+    if (!approved) return
+
+    setBusy(true)
+    try {
+      const token = await getAccessToken()
+      await api.logoutAll(token)
+      await navanoteSessionStore.clear()
+      publishSession(null)
+      setDevices([])
+      setAccountMessage('همه نشست‌های حساب باطل شدند.')
+    } catch (error) {
+      setAccountMessage(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="panel account-panel">
+      <div className="settings-title">
+        <Cloud size={21}/>
+        <div>
+          <h2>حساب NavaNote و همگام‌سازی ابری</h2>
+          <p>با یک حساب، اطلاعات برنامه را بین گوشی و لپ‌تاپ هماهنگ نگه دار.</p>
+        </div>
+      </div>
+
+      {!api && (
+        <div className="notice account-notice">
+          <AlertCircle size={17}/>
+          <span>{API_CONFIGURATION.message} نشانی API پس از استقرار سرور از طریق تنظیمات انتشار برنامه اضافه می‌شود؛ هیچ آدرس آزمایشی یا سرویس موقتی در کد ثابت نشده است.</span>
+        </div>
+      )}
+
+      {session ? (
+        <>
+          <div className="account-summary">
+            <div className="account-avatar"><UserRound size={21}/></div>
+            <div className="account-identity">
+              <b>{maskPhone(session.user.phone)}</b>
+              <small>حساب فعال NavaNote</small>
+            </div>
+            <span className="account-online"><i/> متصل</span>
+          </div>
+
+          <div className="account-security-note">
+            <ShieldCheck size={17}/>
+            <span>
+              {isAndroid()
+                ? 'نشست این دستگاه با AES-GCM رمزگذاری شده و کلید آن در Android Keystore نگهداری می‌شود.'
+                : 'نشست وب فقط تا زمان بازبودن همین صفحه در حافظه می‌ماند. با تازه‌سازی یا بستن صفحه باید دوباره کد ورود بگیری؛ ذخیره ناامن توکن در مرورگر انجام نمی‌شود.'}
+            </span>
+          </div>
+
+          <div className="account-sync-actions">
+            <button type="button" className="btn-primary" onClick={syncNow} disabled={syncBusy || !api}>
+              <RefreshCw size={16} className={syncBusy ? 'spin' : ''}/>
+              {syncBusy ? 'در حال همگام‌سازی…' : 'همگام‌سازی با حساب NavaNote'}
+            </button>
+            <button type="button" className="btn-secondary" onClick={loadDevices} disabled={devicesBusy || !api}>
+              <Users size={16}/>
+              {devicesBusy ? 'در حال دریافت…' : 'مدیریت دستگاه‌ها'}
+            </button>
+            <button type="button" className="btn-secondary account-logout" onClick={logout} disabled={busy}>
+              <LogOut size={16}/> خروج از این دستگاه
+            </button>
+          </div>
+
+          {syncMessage && <div className="sync-status account-result" role="status" aria-live="polite">{syncMessage}</div>}
+
+          {devices.length > 0 && (
+            <div className="account-devices">
+              <div className="account-devices-heading">
+                <b>دستگاه‌های فعال</b>
+                <button type="button" className="text-link" onClick={logoutAll} disabled={busy}>خروج از همه دستگاه‌ها</button>
+              </div>
+              {devices.map(device => (
+                <div className="account-device" key={device.id}>
+                  <Smartphone size={17}/>
+                  <div>
+                    <b>{device.displayName || (device.platform === 'android' ? 'گوشی اندروید' : 'مرورگر وب')}</b>
+                    <small>{device.current ? 'این دستگاه' : 'دستگاه دیگر'} · {device.platform === 'android' ? 'Android' : 'Web'}</small>
+                  </div>
+                  {device.current
+                    ? <span className="device-current">فعلی</span>
+                    : <button type="button" className="device-revoke" onClick={() => revokeDevice(device)} disabled={busy}>لغو دسترسی</button>}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      ) : (
+        <form className="account-login" onSubmit={otpRequested ? verifyOtp : requestOtp}>
+          <div className="account-login-heading">
+            <b>{otpRequested ? 'تأیید شماره موبایل' : 'ورود یا ساخت حساب جدید'}</b>
+            <small>{otpRequested ? 'کد یک‌بارمصرف پیامک‌شده را وارد کن.' : 'حساب با شماره موبایل ساخته می‌شود؛ رمز عبور لازم نیست.'}</small>
+          </div>
+
+          <label className="field-label" htmlFor="navanote-account-phone">شماره موبایل</label>
+          <input
+            id="navanote-account-phone"
+            className="field"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            dir="ltr"
+            value={phone}
+            onChange={event => setPhone(event.target.value)}
+            placeholder="۰۹۱۲۱۲۳۴۵۶۷"
+            disabled={otpRequested || busy || !api}
+            required
+          />
+
+          {otpRequested && (
+            <>
+              <label className="field-label" htmlFor="navanote-account-otp">کد یک‌بارمصرف</label>
+              <input
+                id="navanote-account-otp"
+                className="field account-otp-input"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                dir="ltr"
+                maxLength={6}
+                pattern="[0-9۰-۹٠-٩]{6}"
+                value={otp}
+                onChange={event => setOtp(event.target.value)}
+                placeholder="••••••"
+                required
+                disabled={busy || !api}
+                autoFocus
+              />
+              <button type="button" className="account-change-phone" onClick={() => { setOtpRequested(false); setOtp(''); setAccountMessage('') }} disabled={busy}>
+                <X size={13}/> تغییر شماره
+              </button>
+            </>
+          )}
+
+          <div className="button-row account-form-actions">
+            <button type="submit" className="btn-primary" disabled={!api || busy || (otpRequested && otp.trim().length !== 6)}>
+              {busy
+                ? 'در حال بررسی…'
+                : otpRequested
+                  ? 'تأیید و ورود به حساب'
+                  : 'دریافت کد ورود'}
+            </button>
+            {otpRequested && (
+              <button type="button" className="btn-secondary" onClick={() => void sendOtpRequest()} disabled={busy}>
+                ارسال دوباره کد
+              </button>
+            )}
+          </div>
+        </form>
+      )}
+
+      {accountMessage && <div className="sync-status account-result" role="status" aria-live="polite">{accountMessage}</div>}
+    </div>
+  )
+}

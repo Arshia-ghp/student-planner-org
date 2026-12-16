@@ -2,9 +2,9 @@
 
 ## وضعیت
 
-این مرحله فقط لایه ارتباطی و متادیتای Sync را اضافه می‌کند. هنوز:
-- هیچ API production مستقر نشده است.
-- صفحه ثبت‌نام/ورود به رابط کاربری متصل نشده است.
+این مرحله کلاینت API، موتور Sync، مدیریت نشست و پنل ورود/خروج را به رابط تنظیمات متصل می‌کند. هنوز:
+- هیچ API production مستقر نشده است؛ در نتیجه ورود واقعی تا تنظیم VITE_API_BASE_URL فعال نیست.
+- UI ورود با OTP و مدیریت دستگاه‌ها آماده است، اما ارسال پیامک واقعی تا فعال‌سازی provider روی میزبان کار نمی‌کند.
 - هیچ توکن ورود در localStorage یا فایل پشتیبان ذخیره نمی‌شود.
 - همگام‌سازی فعلی Google Apps Script و رابط تنظیمات آن عمداً حذف نشده است.
 - GitHub Pages و APK فعلی بدون تغییر باقی می‌مانند.
@@ -12,6 +12,8 @@
 ## فایل‌ها
 
 - `src/cloud/api.ts`: کلاینت typed برای OTP، refresh، logout، پروفایل، دستگاه‌ها و endpointهای Sync.
+- `src/cloud/AccountPanel.tsx`: پنل ورود/ثبت‌نام با OTP، مدیریت دستگاه و همگام‌سازی دستی از تنظیمات NavaNote.
+- `src/cloud/account.css`: استایل پنل حساب کاربری، سازگار با تم روشن/تاریک و صفحه کوچک موبایل.
 - `src/cloud/sync.ts`: تقسیم batch، push با operationId ثابت برای retry، reconciliation پاسخ سرور و pull صفحه‌بندی‌شده.
 - `src/storage.ts`: شناسه پایدار نصب و cursor مستقل برای هر حساب در IndexedDB؛ در fallback مرورگر از localStorage استفاده می‌شود.
 - `.github/workflows/frontend-ci.yml`: اجرای npm ci و production build روی هر PR و push مرتبط.
@@ -75,7 +77,7 @@ Access Token کوتاه‌عمر است و Refresh Token چرخشی است. refr
 پس از انتخاب میزبان و استقرار Backend، مقدار `VITE_API_BASE_URL` در GitHub Actions/محیط build به‌عنوان نشانی عمومی API تنظیم می‌شود. هیچ secret سمت سرور نباید در متغیرهای `VITE_*` قرار گیرد.
 
 پس از آن:
-1. اتصال SessionStore به UI ورود/خروج و نمایش وضعیت «ورود مجدد در وب پس از reload».
-2. ساخت UI ورود/خروج و نمایش دستگاه‌های فعال.
-3. feature flag برای انتخاب backend sync؛ Google Apps Script تا پایان انتقال خاموش نمی‌شود.
-4. آزمایش دو دستگاه با یک حساب، دو حساب مستقل، قطع اینترنت وسط push/pull و recovery پس از بستن اجباری برنامه.
+1. استقرار API و SMS واقعی، سپس مقداردهی Repository Variable با نام `VITE_API_BASE_URL` و build مجدد.
+2. انتقال نشست مرورگر به HttpOnly Secure Cookie پس از راه‌اندازی دامنه اختصاصی هم‌سایت؛ وب فعلاً memory-only است.
+3. آزمون دو دستگاه با یک حساب، دو حساب مستقل، قطع اینترنت وسط push/pull و بازیابی پس از بسته‌شدن اجباری برنامه.
+4. مهاجرت آزمایشی Google Sheets و مقایسه تعداد/شناسه رکوردها پیش از خاموش‌کردن مسیر قدیمی.
