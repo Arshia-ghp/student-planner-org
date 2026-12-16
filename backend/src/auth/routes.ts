@@ -641,11 +641,23 @@ export function registerAuthRoutes(
       id: string
       phone_e164: string
       created_at: Date
+      device_id: string
+      display_name: string | null
+      platform: 'web' | 'android'
     }>(
-      `SELECT id, phone_e164, created_at
-       FROM app_users
-       WHERE id = $1 AND status = 'active'`,
-      [auth.userId]
+      `SELECT
+         u.id,
+         u.phone_e164,
+         u.created_at,
+         d.id AS device_id,
+         d.display_name,
+         d.platform
+       FROM app_users u
+       JOIN user_devices d ON d.id = $2 AND d.user_id = u.id
+       WHERE u.id = $1
+         AND u.status = 'active'
+         AND d.revoked_at IS NULL`,
+      [auth.userId, auth.deviceId]
     )
     const user = result.rows[0]
     if (!user) return { ok: false, error: 'authentication_required' }
@@ -657,7 +669,12 @@ export function registerAuthRoutes(
         phone: user.phone_e164,
         createdAt: user.created_at
       },
-      currentDeviceId: auth.deviceId
+      currentDeviceId: auth.deviceId,
+      device: {
+        id: user.device_id,
+        displayName: user.display_name,
+        platform: user.platform
+      }
     }
   })
 
