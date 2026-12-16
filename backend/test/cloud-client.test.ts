@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { PlannerData } from '../../src/types.js'
 import { NavaNoteApi, NavaNoteApiError } from '../../src/cloud/api.js'
-import { syncPlannerData } from '../../src/cloud/sync.js'
+import { resolvePlannerSyncConflict, syncPlannerData, type PlannerSyncConflict } from '../../src/cloud/sync.js'
+import * as storage from '../../src/storage.js'
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -515,4 +516,106 @@ describe('resumable planner sync client', () => {
       })
     expect(calls).toBe(1)
   })
+  it('preserves a newer local edit made while a conflict resolution request is in flight', async () => {
+    const initial = sampleData(2)
+    const conflict: PlannerSyncConflict = {
+      entityType: 'task',
+      recordId: initial.tasks[0].id,
+      localPayload: initial.tasks[0],
+      remotePayload: {
+        ...initial.tasks[0],
+        title: 'Cloud version',
+        updatedAt: now + 100
+      },
+      serverVersion: '4'
+    }
+    let latestLocal: PlannerData = initial
+    let releaseRequest: (() => void) | undefined
+    let markRequestStarted: (() => void) | undefined
+    const requestStarted = new Promise<void>(resolve => {
+      markRequestStarted = resolve
+    })
+    const blockedRequest = new Promise<void>(resolve => {
+      releaseRequest = resolve
+    })
+    const acceptedPayload = {
+      ...initial.tasks[0],
+      updatedAt: now + 200
+    }
+    const fetcher: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body))
+      expect(body.changes[0].resolution).toEqual({
+        strategy: 'keep_local',
+        expectedServerVersion: '4'
+      })
+      markRequestStarted?.()
+      await blockedRequest
+      return jsonResponse({
+        ok: true,
+        duplicate: false,
+        acceptedCount: 1,
+        ignoredCount: 0,
+        cursor: '25',
+        results: [{
+          entityType: 'task',
+          recordId: conflict.recordId,
+          status: 'accepted',
+          serverVersion: '5',
+          payload: acceptedPayload
+        }]
+      })
+    }
+
+    const saveDataSpy = vi.spyOn(storage, 'saveData').mockResolvedValue()
+    const loadSnapshotSpy = vi.spyOn(storage, 'loadSyncedSnapshot').mockResolvedValue(initial)
+    const saveSnapshotSpy = vi.spyOn(storage, 'saveSyncedSnapshot').mockResolvedValue()
+    let appliedData: PlannerData | null = null
+
+    try {
+      const pendingResolution = resolvePlannerSyncConflict(
+        new NavaNoteApi('https://api.example.test', fetcher),
+        'user-1',
+        'access-token',
+        conflict,
+        'keep_local',
+        () => latestLocal,
+        next => {
+          latestLocal = next
+          appliedData = next
+        }
+      )
+
+      await requestStarted
+      latestLocal = {
+        ...latestLocal,
+        tasks: [
+          {
+            ...latestLocal.tasks[0],
+            title: 'Edited again while waiting',
+            updatedAt: now + 300
+          },
+          {
+            ...latestLocal.tasks[1],
+            title: 'Unrelated edit while waiting',
+            updatedAt: now + 301
+          }
+        ]
+      }
+      releaseRequest?.()
+
+      const result = await pendingResolution
+      expect(result.tasks[0].title).toBe('Edited again while waiting')
+      expect(result.tasks[1].title).toBe('Unrelated edit while waiting')
+      expect(appliedData).toEqual(result)
+      expect(saveDataSpy).toHaveBeenCalledWith(result)
+      expect(loadSnapshotSpy).toHaveBeenCalledOnce()
+      expect(saveSnapshotSpy).toHaveBeenCalledOnce()
+      const savedBaseline = saveSnapshotSpy.mock.calls[0][1]
+      expect(savedBaseline.tasks[0]).toEqual(acceptedPayload)
+      expect(savedBaseline.tasks[1]).toEqual(initial.tasks[1])
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
 })

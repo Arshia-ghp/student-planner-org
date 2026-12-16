@@ -357,7 +357,8 @@ export async function resolvePlannerSyncConflict(
   accessToken: string,
   conflict: PlannerSyncConflict,
   choice: 'keep_local' | 'keep_cloud',
-  localData: PlannerData
+  getLatestLocalData: () => PlannerData,
+  onLocalDataChange: (data: PlannerData) => void
 ): Promise<PlannerData> {
   let chosenPayload: Task | ClassEvent | Deadline
 
@@ -389,11 +390,32 @@ export async function resolvePlannerSyncConflict(
     chosenPayload = conflict.remotePayload
   }
 
-  const nextLocalData = replaceConflictRecord(
-    localData,
-    conflict.entityType,
-    chosenPayload
-  )
+  // Rebase the user's choice onto the latest in-memory planner state.
+  // The user may continue editing while the server accepts the resolution.
+  const latestLocalData = getLatestLocalData()
+  const latestConflictRecord = conflict.entityType === 'task'
+    ? latestLocalData.tasks.find(item => item.id === conflict.recordId)
+    : conflict.entityType === 'class'
+      ? latestLocalData.classes.find(item => item.id === conflict.recordId)
+      : latestLocalData.deadlines.find(item => item.id === conflict.recordId)
+  const changedWhileResolving = !latestConflictRecord ||
+    stableSerialize(latestConflictRecord) !== stableSerialize(conflict.localPayload)
+
+  // Never replace a record edited or deleted after the user opened the
+  // conflict prompt. Its new local version will be synced against this
+  // acknowledged baseline on the next pass.
+  const nextLocalData = changedWhileResolving
+    ? latestLocalData
+    : replaceConflictRecord(
+        latestLocalData,
+        conflict.entityType,
+        chosenPayload
+      )
+
+  // Update the caller's ref/state synchronously before awaiting persistence,
+  // so any subsequent UI edit is based on this rebased result.
+  onLocalDataChange(nextLocalData)
+
   const previousSnapshot = await loadSyncedSnapshot(userId)
   const baseline = previousSnapshot ?? {
     tasks: [],

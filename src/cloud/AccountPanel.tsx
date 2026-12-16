@@ -595,10 +595,12 @@ export default function CloudAccountPanel({
         token,
         currentConflict,
         choice,
-        dataRef.current
+        () => dataRef.current,
+        nextData => {
+          dataRef.current = nextData
+          onDataChange(nextData)
+        }
       )
-      dataRef.current = nextData
-      onDataChange(nextData)
       setSyncConflict(null)
       setSyncMessage('تعارض حل شد؛ در حال تکمیل همگام‌سازی…')
       continueSync = true
