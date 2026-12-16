@@ -1,5 +1,5 @@
 import type { ClassEvent, Deadline, PlannerData, Task } from '../types'
-import { loadSyncCursor, mergeData, saveData, saveSyncCursor } from '../storage'
+import { loadSyncCursor, loadSyncedSnapshot, mergeData, saveData, saveSyncCursor, saveSyncedSnapshot } from '../storage'
 import {
   NavaNoteApi,
   NavaNoteApiError,
@@ -28,24 +28,49 @@ function createOperationId(): string {
   return globalThis.crypto.randomUUID()
 }
 
-function toOutboundChanges(data: PlannerData): CloudSyncChange[] {
-  return [
-    ...data.tasks.map((payload): CloudSyncChange => ({
-      entityType: 'task',
-      recordId: payload.id,
-      payload
-    })),
-    ...data.classes.map((payload): CloudSyncChange => ({
-      entityType: 'class',
-      recordId: payload.id,
-      payload
-    })),
-    ...data.deadlines.map((payload): CloudSyncChange => ({
-      entityType: 'deadline',
-      recordId: payload.id,
-      payload
-    }))
-  ]
+function stableSerialize(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableSerialize).join(',')}]`
+  }
+
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    const fields = Object.keys(record).sort().map(key =>
+      `${JSON.stringify(key)}:${stableSerialize(record[key])}`
+    )
+    return `{${fields.join(',')}}`
+  }
+
+  return JSON.stringify(value) ?? 'undefined'
+}
+
+/**
+ * Only send records that differ from the last state acknowledged by this
+ * account on this installation. Stable serialization avoids false changes
+ * when PostgreSQL JSONB returns object keys in a different order.
+ */
+function toOutboundChanges(
+  data: PlannerData,
+  lastSyncedData: PlannerData | null
+): CloudSyncChange[] {
+  const changes: CloudSyncChange[] = []
+
+  const changed = <T extends { id: string }>(current: T[], previous: T[]) => {
+    const previousById = new Map(previous.map(item => [item.id, stableSerialize(item)]))
+    return current.filter(item => previousById.get(item.id) !== stableSerialize(item))
+  }
+
+  for (const payload of changed(data.tasks, lastSyncedData?.tasks ?? [])) {
+    changes.push({ entityType: 'task', recordId: payload.id, payload })
+  }
+  for (const payload of changed(data.classes, lastSyncedData?.classes ?? [])) {
+    changes.push({ entityType: 'class', recordId: payload.id, payload })
+  }
+  for (const payload of changed(data.deadlines, lastSyncedData?.deadlines ?? [])) {
+    changes.push({ entityType: 'deadline', recordId: payload.id, payload })
+  }
+
+  return changes
 }
 
 function changesToPlannerData(
@@ -110,7 +135,8 @@ export async function syncPlannerData(
   api: NavaNoteApi,
   accessToken: string,
   localData: PlannerData,
-  savedCursor = '0'
+  savedCursor = '0',
+  lastSyncedData: PlannerData | null = null
 ): Promise<PlannerSyncResult> {
   let merged = localData
   let accepted = 0
@@ -183,11 +209,24 @@ export async function syncPlannerDataAndPersist(
   accessToken: string,
   localData: PlannerData
 ): Promise<PlannerSyncResult> {
-  const savedCursor = await loadSyncCursor(userId)
-  const result = await syncPlannerData(api, accessToken, localData, savedCursor)
+  const [savedCursor, lastSyncedData] = await Promise.all([
+    loadSyncCursor(userId),
+    loadSyncedSnapshot(userId)
+  ])
+  const result = await syncPlannerData(
+    api,
+    accessToken,
+    localData,
+    savedCursor,
+    lastSyncedData
+  )
 
+  // Persist the merged planner data before advancing the remote cursor. The
+  // acknowledged snapshot is written last: a failed snapshot write only causes
+  // safe duplicate sends on the next run, never a missed local change.
   await saveData(result.data)
   await saveSyncCursor(userId, result.cursor)
+  await saveSyncedSnapshot(userId, result.data)
 
   return result
 }
