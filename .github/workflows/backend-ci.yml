@@ -64,3 +64,19 @@ jobs:
 
       - name: Unit and database integration tests
         run: npm test
+
+      - name: Validate production Compose and shell scripts
+        run: |
+          docker compose --env-file .env.production.example -f docker-compose.production.yml config --quiet
+          bash -n ops/backup-postgres.sh ops/restore-postgres.sh
+
+      - name: Build production API container
+        run: docker build --tag navanote-api:ci .
+
+      - name: Validate Caddy reverse-proxy configuration
+        run: |
+          docker run --rm --network none \
+            --env API_DOMAIN=api.example.ir \
+            --env ACME_EMAIL=ops@example.ir \
+            --volume "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
