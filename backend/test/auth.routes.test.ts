@@ -353,13 +353,6 @@ describe('OTP authentication routes', () => {
       payload: { refreshToken: verified.refreshToken }
     })
     expect(secondLogout.statusCode).toBe(200)
-
-    const secondLogout = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/logout',
-      payload: { refreshToken: verified.refreshToken }
-    })
-    expect(secondLogout.statusCode).toBe(200)
   })
 
   it('revokes a device and all of its sessions', async () => {
