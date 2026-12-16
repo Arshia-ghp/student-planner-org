@@ -228,7 +228,8 @@ describe('OTP authentication routes', () => {
         phone,
         code: deliveredCodes[0],
         deviceKey,
-        platform: 'web'
+        platform: 'web',
+        cookieSession: true
       }
     })
     expect(verified.statusCode).toBe(200)
