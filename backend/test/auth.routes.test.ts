@@ -37,7 +37,7 @@ async function createApp(): Promise<FastifyInstance> {
     PORT: '8787',
     DATABASE_URL: process.env.DATABASE_URL,
     DATABASE_SSL: 'disable',
-    CORS_ORIGINS: 'http://localhost:5173,https://localhost,https://app.navanote.test',
+    CORS_ORIGINS: 'http://localhost:5173,https://localhost,https://app.navanote.test,https://arshia-ghp.github.io',
     WEB_SESSION_COOKIE_ORIGIN: 'https://app.navanote.test',
     TRUST_PROXY_CIDRS: '',
     RATE_LIMIT_MAX: '500',
