@@ -234,6 +234,67 @@ describe('resumable planner sync client', () => {
     expect(result.data.tasks.find(task => task.id === 'task-1')?.title).toBe('Updated task 1')
   })
 
+  it('pushes a tombstone when a previously synced record is physically missing locally', async () => {
+    const baseline = sampleData(1)
+    const local: PlannerData = {
+      ...sampleData(0),
+      revision: baseline.revision
+    }
+    let pushed: Array<{ entityType: string; recordId: string; payload: Record<string, unknown> }> = []
+
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/v1/sync/push')) {
+        const body = JSON.parse(String(init?.body))
+        pushed = body.changes
+        return jsonResponse({
+          ok: true,
+          duplicate: false,
+          acceptedCount: body.changes.length,
+          ignoredCount: 0,
+          cursor: '10',
+          results: body.changes.map((change: { entityType: string; recordId: string; payload: unknown }) => ({
+            ...change,
+            status: 'accepted',
+            serverVersion: '2'
+          }))
+        })
+      }
+
+      return jsonResponse({
+        ok: true,
+        changes: [],
+        nextCursor: '10',
+        hasMore: false
+      })
+    }
+
+    const result = await syncPlannerData(
+      new NavaNoteApi('https://api.example.test', fetcher),
+      'access-token',
+      local,
+      '9',
+      baseline
+    )
+
+    expect(pushed).toHaveLength(1)
+    expect(pushed[0]).toMatchObject({
+      entityType: 'task',
+      recordId: 'task-0',
+      payload: {
+        id: 'task-0',
+        deleted: true
+      }
+    })
+    expect(pushed[0].payload.updatedAt).toBeGreaterThan(baseline.tasks[0].updatedAt)
+    expect(result.sent).toBe(1)
+    expect(result.data.tasks).toHaveLength(1)
+    expect(result.data.tasks[0]).toMatchObject({
+      id: 'task-0',
+      deleted: true
+    })
+  })
+
   it('does not make an empty push when all local records are already acknowledged', async () => {
     const local = sampleData(2)
     const methods: string[] = []
