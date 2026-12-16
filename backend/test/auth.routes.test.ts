@@ -37,7 +37,8 @@ async function createApp(): Promise<FastifyInstance> {
     PORT: '8787',
     DATABASE_URL: process.env.DATABASE_URL,
     DATABASE_SSL: 'disable',
-    CORS_ORIGINS: 'http://localhost:5173,https://localhost',
+    CORS_ORIGINS: 'http://localhost:5173,https://localhost,https://app.navanote.test',
+    WEB_SESSION_COOKIE_ORIGIN: 'https://app.navanote.test',
     TRUST_PROXY_CIDRS: '',
     RATE_LIMIT_MAX: '500',
     RATE_LIMIT_WINDOW_MS: '60000',
@@ -54,6 +55,7 @@ async function createApp(): Promise<FastifyInstance> {
     auth: {
       otpPepper,
       accessTokenSecret: accessSecret,
+      webSessionCookieOrigin: config.webSessionCookieOrigin,
       smsProvider
     }
   })
@@ -127,6 +129,122 @@ async function loginAdditionalDevice() {
 }
 
 describe('OTP authentication routes', () => {
+  it('uses a same-site HttpOnly cookie for browser refresh tokens and rotates it', async () => {
+    const origin = 'https://app.navanote.test'
+    const originHeaders = { origin }
+
+    const requested = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      headers: originHeaders,
+      payload: { phone }
+    })
+    expect(requested.statusCode).toBe(200)
+
+    const verified = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      headers: originHeaders,
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'web',
+        displayName: 'NavaNote browser'
+      }
+    })
+    expect(verified.statusCode).toBe(200)
+    expect(verified.json()).toMatchObject({
+      ok: true,
+      refreshMode: 'cookie',
+      device: { platform: 'web' }
+    })
+    expect(verified.json()).not.toHaveProperty('refreshToken')
+
+    const firstCookie = verified.headers['set-cookie'] as string
+    expect(firstCookie).toContain('__Host-navanote_refresh=')
+    expect(firstCookie).toContain('HttpOnly')
+    expect(firstCookie).toContain('Secure')
+    expect(firstCookie).toContain('SameSite=Strict')
+    expect(firstCookie).toContain('Path=/')
+    const cookiePair = firstCookie.split(';', 1)[0]
+
+    const refreshed = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      headers: { ...originHeaders, cookie: cookiePair },
+      payload: {}
+    })
+    expect(refreshed.statusCode).toBe(200)
+    expect(refreshed.json()).toMatchObject({
+      ok: true,
+      refreshMode: 'cookie'
+    })
+    expect(refreshed.json()).not.toHaveProperty('refreshToken')
+
+    const secondCookie = refreshed.headers['set-cookie'] as string
+    expect(secondCookie).toContain('__Host-navanote_refresh=')
+    expect(secondCookie).not.toBe(firstCookie)
+    const secondCookiePair = secondCookie.split(';', 1)[0]
+
+    const newAccess = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${refreshed.json().accessToken}` }
+    })
+    expect(newAccess.statusCode).toBe(200)
+
+    const logout = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/logout',
+      headers: { ...originHeaders, cookie: secondCookiePair },
+      payload: {}
+    })
+    expect(logout.statusCode).toBe(200)
+    expect(logout.headers['set-cookie']).toContain('Max-Age=0')
+
+    const activeSessions = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM auth_refresh_sessions
+       WHERE revoked_at IS NULL`
+    )
+    expect(activeSessions.rows[0].count).toBe(0)
+  })
+
+  it('does not accept a refresh cookie from an untrusted origin', async () => {
+    const request = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    expect(request.statusCode).toBe(200)
+
+    const verified = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      headers: { origin: 'https://arshia-ghp.github.io' },
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'web'
+      }
+    })
+    expect(verified.statusCode).toBe(200)
+    expect(verified.json()).toMatchObject({ refreshMode: 'body' })
+    expect(verified.json()).toHaveProperty('refreshToken')
+    expect(verified.headers['set-cookie']).toBeUndefined()
+
+    const cookieLogin = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      headers: { origin: 'https://app.navanote.test' },
+      payload: { phone: '09123456780' }
+    })
+    expect(cookieLogin.statusCode).toBe(200)
+  })
+
+
   it('requests OTP, verifies a Persian-digit code, creates a device and rotates refresh tokens', async () => {
     const requestResponse = await app.inject({
       method: 'POST',
