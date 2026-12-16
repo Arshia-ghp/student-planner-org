@@ -212,6 +212,7 @@ export default function CloudAccountPanel({
   const [accountMessage, setAccountMessage] = useState('')
   const [syncMessage, setSyncMessage] = useState('')
   const [syncConflict, setSyncConflict] = useState<PlannerSyncConflict | null>(null)
+  const [legacySyncBlocked, setLegacySyncBlocked] = useState(false)
   const [devices, setDevices] = useState<ApiDevice[]>([])
   const [devicesBusy, setDevicesBusy] = useState(false)
   const syncInFlight = useRef(false)
@@ -449,14 +450,29 @@ export default function CloudAccountPanel({
     }
   }
 
+  async function continueWithLocalDataOnly() {
+    if (!session?.user.id || syncBusy || !legacySyncBlocked) return
+    const approved = window.confirm(
+      'اتصال فضای ابری قبلی موفق نشد. با ادامه، فقط اطلاعات ذخیره‌شده روی همین دستگاه به NavaNote منتقل می‌شود؛ تغییراتی که فقط در Google Sheets قدیمی مانده‌اند منتقل نخواهند شد. پس از انتقال موفق، لینک و PIN قدیمی این دستگاه پاک می‌شود. ادامه می‌دهی؟'
+    )
+    if (!approved) return
+
+    legacySyncVerifiedFor.current = session.user.id
+    setLegacySyncBlocked(false)
+    setSyncMessage('انتقال با اطلاعات همین دستگاه انتخاب شد؛ در حال انتقال به حساب NavaNote…')
+    void syncNow()
+  }
+
   const syncNow = useCallback(async () => {
     if (!api || !session?.user.id || syncInFlight.current) return
     const initialBootstrap = !bootstrapComplete
     let bootstrapMarked = false
+    let legacySyncBlockedThisRun = false
     syncInFlight.current = true
     setSyncBusy(true)
+    if (initialBootstrap) setLegacySyncBlocked(false)
     setSyncMessage(initialBootstrap
-      ? (legacySyncConfigured
+      ? (legacySyncConfigured && legacySyncVerifiedFor.current !== session.user.id
           ? 'در حال بررسی و دریافت آخرین اطلاعات فضای ابری قبلی…'
           : 'در حال انتقال خودکار اطلاعات این دستگاه به حساب NavaNote…')
       : 'در حال همگام‌سازی با فضای ابری NavaNote…')
@@ -470,8 +486,9 @@ export default function CloudAccountPanel({
       ) {
         const legacyReady = await ensureLegacySyncReady()
         if (!legacyReady) {
+          legacySyncBlockedThisRun = true
           throw new Error(
-            'همگام‌سازی فضای ابری قبلی کامل نشد؛ اطلاعات این دستگاه هنوز به حساب جدید منتقل نشده است. ابتدا اتصال قبلی را بررسی و دوباره تلاش کن.'
+            'همگام‌سازی فضای ابری قبلی کامل نشد؛ اطلاعات این دستگاه هنوز به حساب جدید منتقل نشده است. اتصال قبلی را بررسی و دوباره تلاش کن، یا با تأیید صریح فقط از اطلاعات همین دستگاه استفاده کن.'
           )
         }
         legacySyncVerifiedFor.current = session.user.id
@@ -536,6 +553,7 @@ export default function CloudAccountPanel({
         `همگام‌سازی انجام شد؛ ${result.sent} تغییر ارسال و ${result.received} تغییر از دستگاه‌های دیگر دریافت شد.`
       )
     } catch (error) {
+      if (legacySyncBlockedThisRun) setLegacySyncBlocked(true)
       if (error instanceof PlannerSyncConflictError) {
         setSyncConflict(error.conflict)
         // Keep the legacy sync paused while the user reviews both versions.
@@ -783,6 +801,11 @@ export default function CloudAccountPanel({
                   <button type="button" className="btn-primary" onClick={() => { autoBootstrapAttemptedFor.current = session?.user.id ?? null; void syncNow() }} disabled={!api}>
                     <RefreshCw size={15}/> تلاش دوباره
                   </button>
+                  {legacySyncBlocked && legacySyncConfigured && (
+                    <button type="button" className="btn-secondary" onClick={() => void continueWithLocalDataOnly()} disabled={syncBusy}>
+                      ادامه فقط با اطلاعات همین دستگاه
+                    </button>
+                  )}
                 </>
               )}
               <button type="button" className="btn-secondary" onClick={logout} disabled={busy}>
