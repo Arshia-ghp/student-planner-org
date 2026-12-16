@@ -3,7 +3,7 @@
 ## وضعیت
 
 این مرحله کلاینت API، موتور Sync، مدیریت نشست و پنل ورود/خروج را به رابط تنظیمات متصل می‌کند. هنوز:
-- هیچ API production مستقر نشده است؛ در نتیجه ورود واقعی تا تنظیم VITE_API_BASE_URL فعال نیست.
+- هیچ API production مستقر نشده است؛ در نتیجه ورود واقعی تا تنظیم VITE_API_BASE_URL و استقرار پیامک فعال نیست.
 - UI ورود با OTP و مدیریت دستگاه‌ها آماده است، اما ارسال پیامک واقعی تا فعال‌سازی provider روی میزبان کار نمی‌کند.
 - هیچ توکن ورود در localStorage یا فایل پشتیبان ذخیره نمی‌شود.
 - همگام‌سازی فعلی Google Apps Script و رابط تنظیمات آن عمداً حذف نشده است.
@@ -12,7 +12,7 @@
 ## فایل‌ها
 
 - `src/cloud/api.ts`: کلاینت typed برای OTP، refresh، logout، پروفایل، دستگاه‌ها و endpointهای Sync.
-- `src/cloud/AccountPanel.tsx`: پنل ورود/ثبت‌نام با OTP، مدیریت دستگاه و همگام‌سازی دستی از تنظیمات NavaNote.
+- `src/cloud/AccountPanel.tsx`: پنل ورود/ثبت‌نام با OTP، مدیریت دستگاه و همگام‌سازی خودکار از تنظیمات NavaNote.
 - `src/cloud/account.css`: استایل پنل حساب کاربری، سازگار با تم روشن/تاریک و صفحه کوچک موبایل.
 - `src/cloud/sync.ts`: تقسیم batch، push با operationId ثابت برای retry، reconciliation پاسخ سرور و pull صفحه‌بندی‌شده.
 - `src/storage.ts`: شناسه پایدار نصب و cursor مستقل برای هر حساب در IndexedDB؛ در fallback مرورگر از localStorage استفاده می‌شود.

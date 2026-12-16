@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Capacitor } from '@capacitor/core'
 import {
   AlertCircle,
@@ -12,7 +12,7 @@ import {
   X
 } from 'lucide-react'
 import type { PlannerData } from '../types'
-import { getOrCreateDeviceKey } from '../storage'
+import { getOrCreateDeviceKey, mergeData } from '../storage'
 import { NavaNoteApi, NavaNoteApiError, type ApiDevice } from './api'
 import {
   createAuthSession,
@@ -107,6 +107,9 @@ export default function CloudAccountPanel({
   const [syncMessage, setSyncMessage] = useState('')
   const [devices, setDevices] = useState<ApiDevice[]>([])
   const [devicesBusy, setDevicesBusy] = useState(false)
+  const syncInFlight = useRef(false)
+  const dataRef = useRef(data)
+  dataRef.current = data
   const api = API_CONFIGURATION.api
 
   const publishSession = useCallback((next: NavaNoteAuthSession | null) => {
@@ -247,23 +250,33 @@ export default function CloudAccountPanel({
     }
   }
 
-  async function syncNow() {
-    if (!api || !session || syncBusy) return
+  const syncNow = useCallback(async () => {
+    if (!api || !session?.user.id || syncInFlight.current) return
+    syncInFlight.current = true
     setSyncBusy(true)
     setSyncMessage('در حال همگام‌سازی با فضای ابری NavaNote…')
+
     try {
-      const token = await getAccessToken()
+      const token = await navanoteSessionStore.getFreshAccessToken(api)
       const latestSession = await navanoteSessionStore.load()
-      if (!latestSession) throw new SessionStoreError('نشست حساب پیدا نشد؛ دوباره وارد شو.')
+      if (!latestSession || latestSession.user.id !== session.user.id) {
+        throw new SessionStoreError('نشست حساب در این فاصله تغییر کرده است؛ دوباره وارد شو.')
+      }
 
       const result = await syncPlannerDataAndPersist(
         api,
         latestSession.user.id,
         token,
-        data
+        dataRef.current
       )
 
-      onDataChange(result.data)
+      // Preserve local edits made while the network request was in flight.
+      const latestLocalData = dataRef.current
+      const finalData = mergeData(latestLocalData, result.data)
+      if (JSON.stringify(finalData) !== JSON.stringify(latestLocalData)) {
+        onDataChange(finalData)
+      }
+
       publishSession(await navanoteSessionStore.load())
       setSyncMessage(
         `همگام‌سازی انجام شد؛ ${result.sent} تغییر ارسال و ${result.received} تغییر از دستگاه‌های دیگر دریافت شد.`
@@ -273,9 +286,41 @@ export default function CloudAccountPanel({
       const latest = await navanoteSessionStore.load().catch(() => null)
       publishSession(latest)
     } finally {
+      syncInFlight.current = false
       setSyncBusy(false)
     }
-  }
+  }, [api, session?.user.id, onDataChange, publishSession])
+
+  // First sync after login/restore, then periodically while the app is visible.
+  useEffect(() => {
+    if (!api || !session?.user.id) return
+
+    const initial = window.setTimeout(() => { void syncNow() }, 1200)
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void syncNow()
+    }, 60_000)
+
+    const onResume = () => {
+      if (document.visibilityState === 'visible') void syncNow()
+    }
+    window.addEventListener('focus', onResume)
+    document.addEventListener('visibilitychange', onResume)
+
+    return () => {
+      window.clearTimeout(initial)
+      window.clearInterval(interval)
+      window.removeEventListener('focus', onResume)
+      document.removeEventListener('visibilitychange', onResume)
+    }
+  }, [api, session?.user.id, syncNow])
+
+  // Debounce local edits. A sync result is merged with the latest in-memory data,
+  // so edits made while the request was in flight are not overwritten.
+  useEffect(() => {
+    if (!api || !session?.user.id) return
+    const timer = window.setTimeout(() => { void syncNow() }, 1600)
+    return () => window.clearTimeout(timer)
+  }, [api, session?.user.id, data, syncNow])
 
   async function logout() {
     if (busy) return
@@ -326,7 +371,7 @@ export default function CloudAccountPanel({
         <Cloud size={21}/>
         <div>
           <h2>حساب NavaNote و همگام‌سازی ابری</h2>
-          <p>با یک حساب، اطلاعات برنامه را بین گوشی و لپ‌تاپ هماهنگ نگه دار.</p>
+          <p>تغییرات پس از ویرایش، هنگام بازگشت به برنامه و هر ۶۰ ثانیه به‌صورت خودکار همگام می‌شوند.</p>
         </div>
       </div>
 
