@@ -316,13 +316,15 @@ export function registerSyncRoutes(
             return conflictReply(reply, change, current)
           }
 
-          // Keep updatedAt monotonic per record. Clients use it only to merge
-          // records locally; the server remains the authority on the ordering.
-          incomingPayload.updatedAt = Math.max(
-            Date.now(),
-            existingUpdatedAt + 1,
-            Number(incomingPayload.updatedAt)
-          )
+          // Keep updatedAt monotonic per record. For an explicit user choice,
+          // the server timestamp is authoritative and never trusts device time.
+          incomingPayload.updatedAt = change.resolution
+            ? Math.max(Date.now(), existingUpdatedAt + 1)
+            : Math.max(
+                Date.now(),
+                existingUpdatedAt + 1,
+                Number(incomingPayload.updatedAt)
+              )
           nextVersion = (BigInt(current.server_version) + 1n).toString()
           await client.query(
             `UPDATE planner_records
