@@ -34,8 +34,9 @@ const NativeSecureSession = registerPlugin<NativeSecureSessionPlugin>(
   'NavaNoteSecureSession'
 )
 
-// Browser sessions intentionally live only in JS memory. No token is written
-// to localStorage, sessionStorage, IndexedDB, logs, or planner backup files.
+// Browser access-session metadata lives only in JS memory. Long-lived refresh
+// credentials use an HttpOnly cookie on an explicitly trusted same-site origin;
+// no credential is written to localStorage, sessionStorage, IndexedDB or backups.
 let browserMemorySession: NavaNoteAuthSession | null = null
 
 export class SessionStoreError extends Error {
