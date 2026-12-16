@@ -25,11 +25,11 @@ export function getTaskDueAt(task: Pick<Task, 'dueAt' | 'due' | 'dueTime'>): num
         numeric > 0 &&
         Number.isFinite(new Date(numeric).getTime())
       ) return numeric
-    }
-
-    const parsed = Date.parse(raw)
-    if (Number.isFinite(parsed) && Number.isFinite(new Date(parsed).getTime())) {
-      return parsed
+    } else {
+      const parsed = Date.parse(raw)
+      if (Number.isFinite(parsed) && Number.isFinite(new Date(parsed).getTime())) {
+        return parsed
+      }
     }
   }
 
