@@ -56,6 +56,44 @@ describe('NavaNote secure session store', () => {
     await expect(store.load()).resolves.toBeNull()
   })
 
+  it('refreshes browser sessions through HttpOnly cookies without a JS refresh token', async () => {
+    const store = new NavaNoteSessionStore()
+    const cookieLogin: LoginSession = {
+      ...login,
+      refreshToken: undefined,
+      refreshMode: 'cookie',
+      device: { ...login.device, platform: 'web' }
+    }
+    const session = createAuthSession(cookieLogin)
+    expect(session.refreshMode).toBe('cookie')
+    expect(session.refreshToken).toBe('')
+    await store.save({
+      ...session,
+      accessExpiresAt: Date.now() - 1
+    })
+
+    const cookieRefreshed: RefreshedSession = {
+      ok: true,
+      tokenType: 'Bearer',
+      refreshMode: 'cookie',
+      accessToken: 'cookie-refreshed-access-token-long-enough',
+      accessExpiresInSeconds: 900,
+      refreshExpiresInSeconds: 2592000
+    }
+    const refresh = vi.fn().mockResolvedValue(cookieRefreshed)
+    const api = { refresh } as unknown as NavaNoteApi
+
+    await expect(store.getFreshAccessToken(api))
+      .resolves.toBe(cookieRefreshed.accessToken)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(refresh).toHaveBeenCalledWith()
+
+    const saved = await store.load()
+    expect(saved?.refreshToken).toBe('')
+    expect(saved?.refreshMode).toBe('cookie')
+    expect(saved?.accessToken).toBe(cookieRefreshed.accessToken)
+  })
+
   it('uses the native secure bridge on Android and round-trips one atomic session value', async () => {
     setMockPlatform('android')
     const store = new NavaNoteSessionStore()
