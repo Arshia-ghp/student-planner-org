@@ -249,7 +249,22 @@ export class NavaNoteSessionStore {
     // prevents concurrent API calls from replaying the same old refresh token.
     if (this.refreshInFlight) return this.refreshInFlight
 
-    const operation = this.refreshIfNeeded(api, refreshSkewMs, forceRefresh)
+    const current = await this.load()
+    const lockManager = typeof navigator !== 'undefined' ? navigator.locks : undefined
+    const operation = current?.refreshMode === 'cookie' && lockManager
+      ? lockManager.request('navanote-web-session-refresh', async () => {
+          const latest = await this.load()
+          if (!latest) {
+            throw new SessionStoreError('برای ادامه ابتدا وارد حساب NavaNote شو.')
+          }
+          // Another tab may have refreshed the shared HttpOnly cookie while
+          // this tab was waiting. Reuse its still-valid in-memory access token.
+          if (!forceRefresh && latest.accessExpiresAt > Date.now() + refreshSkewMs) {
+            return latest.accessToken
+          }
+          return this.refreshIfNeeded(api, refreshSkewMs, forceRefresh)
+        })
+      : this.refreshIfNeeded(api, refreshSkewMs, forceRefresh)
     this.refreshInFlight = operation
 
     try {
