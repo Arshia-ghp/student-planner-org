@@ -103,6 +103,20 @@ describe('Kavenegar SMS adapter', () => {
     expect(endpoint.searchParams.get('type')).toBe('sms')
   })
 
+  it('rejects non-Iranian recipients before calling Kavenegar', async () => {
+    const fetcher = vi.fn<FetchLike>()
+    const provider = new KavenegarSmsProvider({
+      apiKey: 'test-key',
+      templateName: 'navanoteLogin'
+    }, fetcher)
+
+    await expect(provider.sendOtp({
+      ...message,
+      to: '+447700900123'
+    })).rejects.toBeInstanceOf(SmsDeliveryError)
+    expect(fetcher).not.toHaveBeenCalled()
+  })
+
   it('rejects template names that contain spaces or underscores', () => {
     expect(() => new KavenegarSmsProvider({
       apiKey: 'test-key',
