@@ -65,9 +65,11 @@ jobs:
       - name: Unit and database integration tests
         run: npm test
 
-      - name: Validate production Compose and shell scripts
+      - name: Validate production Compose, web cookie origin wiring and shell scripts
         run: |
           docker compose --env-file .env.production.example -f docker-compose.production.yml config --quiet
+          WEB_SESSION_COOKIE_ORIGIN=https://app.navanote.ir docker compose --env-file .env.production.example -f docker-compose.production.yml config --format json \
+            | python -c 'import json,sys; cfg=json.load(sys.stdin); assert cfg["services"]["backend"]["environment"]["WEB_SESSION_COOKIE_ORIGIN"] == "https://app.navanote.ir"'
           bash -n ops/backup-postgres.sh ops/restore-postgres.sh
 
       - name: Build production API container
