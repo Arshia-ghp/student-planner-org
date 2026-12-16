@@ -171,7 +171,10 @@ describe('resumable planner sync client', () => {
       const url = new URL(String(input))
       if (url.pathname.endsWith('/v1/sync/push')) {
         const body = JSON.parse(String(init?.body))
-        pushed = body.changes
+        pushed = body.changes.map((change: { entityType: string; recordId: string }) => ({
+          entityType: change.entityType,
+          recordId: change.recordId
+        }))
         return jsonResponse({
           ok: true,
           duplicate: false,
