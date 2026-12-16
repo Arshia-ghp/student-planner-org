@@ -132,7 +132,7 @@ docker compose down
 - migrationها قبل از listen شدن API اجرا می‌شوند و از advisory lock مشترک استفاده می‌کنند.
 - اسکریپت backup فایل PostgreSQL custom-format تولید می‌کند و ۱۴ روز نسخه محلی را نگه می‌دارد. این نسخه روی همان VPS است و به‌تنهایی backup قابل اتکا در برابر خرابی سرور نیست؛ باید به فضای ذخیره‌سازی مستقل منتقل شود.
 - بازیابی backup عملیات مخرب است و توقف API و تأیید صریح اپراتور می‌خواهد.
-- Backend CI علاوه بر TypeScript، تست PostgreSQL و تست‌های کلاینت، Docker image، Compose، اسکریپت‌ها و Caddyfile را هم اعتبارسنجی می‌کند.
+- Backend CI علاوه بر TypeScript، تست PostgreSQL و تست‌های کلاینت، Docker image، Compose، اسکریپت‌ها و Caddyfile را هم اعتبارسنجی می‌کند؛ سپس API و PostgreSQL واقعی را در Compose بالا می‌آورد، health check را می‌سنجد و اجرای دو migration را در دیتابیس بررسی می‌کند.
 
 ## مراحل بعد
 

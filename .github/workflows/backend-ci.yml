@@ -80,3 +80,30 @@ jobs:
             --env ACME_EMAIL=ops@example.ir \
             --volume "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" \
             caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Run production API and PostgreSQL smoke test
+        run: |
+          set -euo pipefail
+          compose=(docker compose --env-file .env.production.example -f docker-compose.production.yml)
+          cleanup() {
+            "${compose[@]}" down --volumes --remove-orphans
+          }
+          trap cleanup EXIT
+
+          "${compose[@]}" up -d postgres backend
+
+          ready=0
+          for attempt in $(seq 1 45); do
+            if "${compose[@]}" exec -T backend node -e \
+              "fetch('http://127.0.0.1:8787/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "$ready" = "1"
+
+          applied_migrations=$("${compose[@]}" exec -T postgres sh -ec \
+            'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "SELECT COUNT(*) FROM schema_migrations"')
+          test "$applied_migrations" = "2"
+          echo "Production container smoke test passed; migrations applied: $applied_migrations"
