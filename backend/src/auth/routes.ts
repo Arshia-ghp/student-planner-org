@@ -478,14 +478,18 @@ export function registerAuthRoutes(
 
   app.post('/v1/auth/refresh', async (request, reply) => {
     const parsed = refreshSchema.safeParse(request.body ?? {})
-    if (!parsed.success) return invalidRefresh(reply)
+    if (!parsed.success) return rejectRefresh()
 
     const credential = refreshCredential(request, options, parsed.data.refreshToken)
     if (!credential.token || !isRefreshTokenFormatValid(credential.token)) {
       if (isTrustedWebOrigin(request, options)) clearWebRefreshCookie(reply)
-      return invalidRefresh(reply)
+      return rejectRefresh()
     }
     const refreshToken = credential.token
+    const rejectRefresh = () => {
+      if (credential.cookieMode) clearWebRefreshCookie(reply)
+      return rejectRefresh()
+    }
 
     const client = await pool.connect()
     try {
@@ -504,7 +508,7 @@ export function registerAuthRoutes(
       const owner = ownerResult.rows[0]
       if (!owner) {
         await client.query('COMMIT')
-        return invalidRefresh(reply)
+        return rejectRefresh()
       }
 
       const sessionResult = await client.query<{
@@ -535,7 +539,7 @@ export function registerAuthRoutes(
 
       if (!session) {
         await client.query('COMMIT')
-        return invalidRefresh(reply)
+        return rejectRefresh()
       }
 
       if (session.revoked_at) {
@@ -547,7 +551,7 @@ export function registerAuthRoutes(
           [session.family_id]
         )
         await client.query('COMMIT')
-        return invalidRefresh(reply)
+        return rejectRefresh()
       }
 
       if (
@@ -563,7 +567,7 @@ export function registerAuthRoutes(
           [session.family_id]
         )
         await client.query('COMMIT')
-        return invalidRefresh(reply)
+        return rejectRefresh()
       }
 
       const nextSessionId = randomUUID()
