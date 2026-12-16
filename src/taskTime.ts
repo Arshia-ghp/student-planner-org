@@ -9,22 +9,22 @@ import type { Task } from './types'
  */
 export function getTaskDueAt(task: Pick<Task, 'dueAt' | 'due' | 'dueTime'>): number | undefined {
   if (typeof task.dueAt === 'number') {
-    return Number.isFinite(task.dueAt) &&
+    if (
+      Number.isFinite(task.dueAt) &&
       task.dueAt > 0 &&
       Number.isFinite(new Date(task.dueAt).getTime())
-      ? task.dueAt
-      : undefined
+    ) return task.dueAt
   }
 
   if (typeof task.dueAt === 'string' && task.dueAt.trim()) {
     const raw = task.dueAt.trim()
     if (/^\d+$/.test(raw)) {
       const numeric = Number(raw)
-      return Number.isSafeInteger(numeric) &&
+      if (
+        Number.isSafeInteger(numeric) &&
         numeric > 0 &&
         Number.isFinite(new Date(numeric).getTime())
-        ? numeric
-        : undefined
+      ) return numeric
     }
 
     const parsed = Date.parse(raw)

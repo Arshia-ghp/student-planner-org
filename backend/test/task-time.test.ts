@@ -23,6 +23,12 @@ describe('shared task deadline resolution', () => {
     expect(getTaskDueAt({ due: '2026-12-16' })).toBe(expected)
   })
 
+  it('falls back to legacy due fields when dueAt is malformed', () => {
+    const expected = new Date(2026, 11, 16, 8, 45).getTime()
+    expect(getTaskDueAt({ dueAt: 0, due: '2026-12-16', dueTime: '08:45' })).toBe(expected)
+    expect(getTaskDueAt({ dueAt: 'not-a-date', due: '2026-12-16', dueTime: '08:45' })).toBe(expected)
+  })
+
   it('does not turn invalid numeric strings or invalid calendar dates into false deadlines', () => {
     expect(getTaskDueAt({ dueAt: '0' })).toBeUndefined()
     expect(getTaskDueAt({ due: '2026-02-30', dueTime: '12:00' })).toBeUndefined()
