@@ -114,9 +114,15 @@ function describeConflictVersion(
   entityType: PlannerSyncConflict['entityType'],
   payload: Task | ClassEvent | Deadline
 ): string[] {
+  const common = [
+    `عنوان: ${payload.title}`,
+    ...(payload.deleted ? ['این نسخه این مورد را حذف کرده است'] : [])
+  ]
+
   if (entityType === 'task') {
     const task = payload as Task
     return [
+      ...common,
       task.done ? 'وضعیت: انجام شده' : 'وضعیت: انجام نشده',
       `اولویت: ${task.priority === 'urgent' ? 'فوری' : task.priority === 'important' ? 'مهم' : 'عادی'}`,
       task.dueDisplay || (task.due ? `موعد: ${task.due} ${task.dueTime || ''}`.trim() : 'بدون موعد')
@@ -126,6 +132,7 @@ function describeConflictVersion(
   if (entityType === 'class') {
     const item = payload as ClassEvent
     return [
+      ...common,
       `روز: ${days[item.day] ?? 'نامشخص'}`,
       `ساعت: ${item.start} تا ${item.end}`,
       item.location ? `مکان: ${item.location}` : 'بدون مکان'
@@ -134,6 +141,7 @@ function describeConflictVersion(
 
   const item = payload as Deadline
   return [
+    ...common,
     `نوع: ${item.kind === 'exam' ? 'امتحان' : item.kind === 'deadline' ? 'ددلاین' : 'رویداد'}`,
     `تاریخ: ${item.date}`,
     item.time ? `ساعت: ${item.time}` : 'بدون ساعت مشخص'
