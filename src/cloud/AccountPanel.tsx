@@ -121,12 +121,18 @@ export default function CloudAccountPanel({
     let active = true
 
     async function restoreSession() {
+      // Do not suspend the legacy sync unless a real API endpoint is configured.
+      if (!api) {
+        publishSession(null)
+        return
+      }
+
       try {
         const stored = await navanoteSessionStore.load()
         if (!active) return
 
         publishSession(stored)
-        if (!stored || !api) return
+        if (!stored) return
 
         try {
           await navanoteSessionStore.getFreshAccessToken(api)
