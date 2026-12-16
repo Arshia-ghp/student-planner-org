@@ -91,7 +91,11 @@ describe('NavaNote secure session store', () => {
       ...createAuthSession(login),
       accessExpiresAt: Date.now() - 1
     }
+    expect(store.mode).toBe('memory-only')
     await store.save(expired)
+    const savedBeforeRefresh = await store.load()
+    expect(savedBeforeRefresh?.accessExpiresAt).toBeLessThan(Date.now() - 60_000)
+    expect(savedBeforeRefresh?.refreshExpiresAt).toBeGreaterThan(Date.now())
 
     let resolveRefresh!: (value: RefreshedSession) => void
     const refresh = vi.fn(() => new Promise<RefreshedSession>(resolve => {
@@ -101,10 +105,9 @@ describe('NavaNote secure session store', () => {
 
     const first = store.getFreshAccessToken(api)
     const second = store.getFreshAccessToken(api)
-    await Promise.resolve()
-    await Promise.resolve()
-
-    expect(refresh).toHaveBeenCalledOnce()
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledOnce()
+    })
     resolveRefresh(refreshed)
 
     await expect(Promise.all([first, second])).resolves.toEqual([
