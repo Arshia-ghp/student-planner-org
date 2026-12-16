@@ -575,6 +575,109 @@ export async function saveSyncCursor(accountId: string, cursor: string): Promise
   }
 }
 
+type CloudBootstrapRecord = {
+  schemaVersion: 1
+  accountId: string
+  completedAt: number
+}
+
+function cloudBootstrapRecordKey(accountId: string): string {
+  const normalized = accountId.trim()
+  if (!normalized || normalized.length > 128) {
+    throw new Error('شناسه حساب برای ثبت وضعیت انتقال اولیه معتبر نیست.')
+  }
+  return `cloud-bootstrap-v1:${normalized}`
+}
+
+/**
+ * Initial legacy-to-cloud migration is device-local metadata. Each installation
+ * must complete its own bootstrap before automatic account sync takes over.
+ */
+export async function hasCompletedCloudBootstrap(accountId: string): Promise<boolean> {
+  const key = cloudBootstrapRecordKey(accountId)
+  const isComplete = (value: unknown): value is CloudBootstrapRecord => {
+    if (!value || typeof value !== 'object') return false
+    const record = value as Partial<CloudBootstrapRecord>
+    return record.schemaVersion === 1 &&
+      record.accountId === accountId &&
+      typeof record.completedAt === 'number' &&
+      Number.isFinite(record.completedAt) &&
+      record.completedAt > 0
+  }
+
+  try {
+    const db = await openDatabase()
+    const indexed = await readRecord(db, key)
+    if (isComplete(indexed)) return true
+
+    let fallback: unknown = null
+    try {
+      const raw = localStorage.getItem(`navanote-${key}`)
+      fallback = raw ? JSON.parse(raw) : null
+    } catch { /* IndexedDB remains the primary metadata store. */ }
+
+    if (!isComplete(fallback)) return false
+
+    await writeRecord(db, key, fallback)
+    const verified = await readRecord(db, key)
+    return isComplete(verified)
+  } catch {
+    try {
+      const raw = localStorage.getItem(`navanote-${key}`)
+      return isComplete(raw ? JSON.parse(raw) : null)
+    } catch {
+      return false
+    }
+  }
+}
+
+export async function markCloudBootstrapComplete(accountId: string): Promise<void> {
+  const key = cloudBootstrapRecordKey(accountId)
+  const record: CloudBootstrapRecord = {
+    schemaVersion: 1,
+    accountId,
+    completedAt: Date.now()
+  }
+  let indexedError: unknown = null
+
+  try {
+    const db = await openDatabase()
+    await writeRecord(db, key, record)
+    const verified = await readRecord(db, key)
+    if (
+      !verified ||
+      typeof verified !== 'object' ||
+      (verified as Partial<CloudBootstrapRecord>).schemaVersion !== 1 ||
+      (verified as Partial<CloudBootstrapRecord>).accountId !== accountId ||
+      (verified as Partial<CloudBootstrapRecord>).completedAt !== record.completedAt
+    ) {
+      throw new Error('تأیید ذخیره وضعیت انتقال اولیه ناموفق بود.')
+    }
+    return
+  } catch (error) {
+    indexedError = error
+  }
+
+  try {
+    localStorage.setItem(`navanote-${key}`, JSON.stringify(record))
+    const verified = JSON.parse(localStorage.getItem(`navanote-${key}`) || 'null') as unknown
+    if (
+      !verified ||
+      typeof verified !== 'object' ||
+      (verified as Partial<CloudBootstrapRecord>).schemaVersion !== 1 ||
+      (verified as Partial<CloudBootstrapRecord>).accountId !== accountId ||
+      (verified as Partial<CloudBootstrapRecord>).completedAt !== record.completedAt
+    ) {
+      throw new Error('تأیید ذخیره جایگزین انتقال اولیه ناموفق بود.')
+    }
+  } catch {
+    throw new Error(
+      'وضعیت انتقال اولیه ذخیره نشد؛ Sync خودکار فعال نشد. ' +
+      (indexedError instanceof Error ? indexedError.message : '')
+    )
+  }
+}
+
 /** Device identity is not a credential; it is a stable per-installation identifier. */
 const fallbackDeviceKey = 'navanote-device-key-v1'
 let deviceKeyPromise: Promise<string> | null = null

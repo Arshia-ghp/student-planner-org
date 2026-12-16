@@ -44,3 +44,25 @@
   .account-device{gap:8px}
   .device-revoke{font-size:8px;padding:6px}
 }
+
+.account-bootstrap{margin-top:13px;padding:14px;border:1px solid color-mix(in srgb,var(--accent) 27%,var(--border));border-radius:13px;background:color-mix(in srgb,var(--accent-soft) 52%,var(--surface))}
+.account-bootstrap-title{display:flex;align-items:flex-start;gap:9px;color:var(--accent)}
+.account-bootstrap-title>svg{flex:none;margin-top:2px}
+.account-bootstrap-title b,.account-bootstrap-title small{display:block}
+.account-bootstrap-title b{font-size:12px;color:var(--text-strong)}
+.account-bootstrap-title small{font-size:9px;color:var(--muted);line-height:1.8;margin-top:4px}
+.account-bootstrap ol{margin:11px 0 12px;padding:0 22px 0 0;color:var(--muted);font-size:9px;line-height:2.05}
+.account-bootstrap li{padding-right:2px;margin:3px 0}
+.account-bootstrap-actions{display:flex;gap:8px;flex-wrap:wrap}
+.account-bootstrap-actions>*{min-height:40px}
+.account-bootstrap-footnote{margin:10px 0 0;color:var(--muted);font-size:9px;line-height:1.9}
+.account-bootstrap-loading{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:10px}
+.app-shell[data-color-mode="dark"] .account-bootstrap{background:color-mix(in srgb,var(--accent-soft) 65%,var(--surface));border-color:color-mix(in srgb,var(--accent) 33%,var(--border))}
+.account-online.cloud-sync-pending{color:#9a7334;background:#fbf4e6;border-color:#efe1bf}
+.account-online.cloud-sync-pending i{background:#d9a642}
+.app-shell[data-color-mode="dark"] .account-online.cloud-sync-pending{color:#e8c888;background:#3a3020;border-color:#5b492a}
+@media(max-width:700px){
+ .account-bootstrap{padding:12px}
+ .account-bootstrap-actions>*{flex:1 1 100%}
+ .account-bootstrap ol{font-size:9px;line-height:2.1}
+}

@@ -12,10 +12,10 @@
 ## فایل‌ها
 
 - `src/cloud/api.ts`: کلاینت typed برای OTP، refresh، logout، پروفایل، دستگاه‌ها و endpointهای Sync.
-- `src/cloud/AccountPanel.tsx`: پنل ورود/ثبت‌نام با OTP، مدیریت دستگاه و همگام‌سازی خودکار از تنظیمات NavaNote.
+- `src/cloud/AccountPanel.tsx`: پنل ورود/ثبت‌نام با OTP، مدیریت دستگاه، انتقال اولیه کنترل‌شده و همگام‌سازی خودکار از تنظیمات NavaNote.
 - `src/cloud/account.css`: استایل پنل حساب کاربری، سازگار با تم روشن/تاریک و صفحه کوچک موبایل.
 - `src/cloud/sync.ts`: تقسیم batch، push با operationId ثابت برای retry، reconciliation پاسخ سرور و pull صفحه‌بندی‌شده.
-- `src/storage.ts`: شناسه پایدار نصب و cursor مستقل برای هر حساب در IndexedDB؛ در fallback مرورگر از localStorage استفاده می‌شود.
+- `src/storage.ts`: شناسه پایدار نصب، cursor مستقل برای هر حساب و marker انتقال اولیه مستقل برای هر نصب در IndexedDB؛ در fallback مرورگر از localStorage استفاده می‌شود.
 - `.github/workflows/frontend-ci.yml`: اجرای npm ci و production build روی هر PR و push مرتبط.
 
 ## نمونه استفاده بعد از استقرار API
@@ -37,8 +37,8 @@ const session = await api.verifyOtp({
   displayName: 'گوشی من'
 })
 
-// session.accessToken و session.refreshToken در این مثال فقط خروجی API هستند.
-// قبل از فعال‌سازی UI باید SessionStore امن پیاده شود.
+// در UI واقعی، نشست از طریق NavaNoteSessionStore مدیریت می‌شود.
+// برای اولین Sync هر نصب باید انتقال اولیه جداگانه تکمیل شده باشد.
 
 const currentData = loadData()
 const result = await syncPlannerDataAndPersist(
@@ -60,7 +60,9 @@ const result = await syncPlannerDataAndPersist(
 5. سپس pull از cursor ذخیره‌شده انجام می‌شود و تا آخرین صفحه ادامه پیدا می‌کند.
 6. ابتدا PlannerData در IndexedDB ذخیره می‌شود؛ فقط بعد از موفقیت آن، cursor حساب جلو می‌رود. اگر برنامه بین این دو مرحله بسته شود، صفحه دوباره دریافت می‌شود و merge تکراری امن است.
 7. cursor به‌ازای هر حساب جداست. بازیابی backup که cursor ندارد، از cursor صفر شروع می‌کند و سابقه Sync را دوباره می‌خواند.
-8. تعارض timestamp مساوی با payload متفاوت با خطای 409 متوقف می‌شود؛ کلاینت نباید بی‌صدا داده محلی را دور بریزد. در مرحله بعد UI حل تعارض اضافه می‌شود.
+8. marker انتقال اولیه برای هر حساب روی هر نصب جداگانه ذخیره می‌شود و داخل backup داده‌های برنامه قرار نمی‌گیرد.
+9. تا پیش از انتقال موفق اولین داده‌ها در یک نصب، Google Apps Script همان نصب فعال می‌ماند؛ پس از موفقیت، Sync خودکار Backend جایگزین آن می‌شود.
+10. تعارض timestamp مساوی با payload متفاوت با خطای 409 متوقف می‌شود؛ کلاینت نباید بی‌صدا داده محلی را دور بریزد. در مرحله بعد UI حل تعارض اضافه می‌شود.
 
 ## مدیریت نشست و ذخیره امن
 
@@ -72,12 +74,13 @@ Access Token کوتاه‌عمر است و Refresh Token چرخشی است. refr
 - `src/cloud/session-store.ts` نشست را به‌صورت یک رکورد واحد مدیریت می‌کند؛ ذخیره/خروج با صف mutation مرتب می‌شود و refreshهای هم‌زمان در هر نصب single-flight هستند تا refresh token یک‌بارمصرف replay نشود.
 - اگر ذخیره‌سازی امن Android شکست بخورد، برنامه ورود را موفق اعلام نمی‌کند و به localStorage/IndexedDB تنزل نمی‌کند.
 
-## فعال‌سازی بعدی
+## انتقال اولیه و فعال‌سازی بعدی
 
 پس از انتخاب میزبان و استقرار Backend، مقدار `VITE_API_BASE_URL` در GitHub Actions/محیط build به‌عنوان نشانی عمومی API تنظیم می‌شود. هیچ secret سمت سرور نباید در متغیرهای `VITE_*` قرار گیرد.
 
 پس از آن:
 1. استقرار API و SMS واقعی، سپس مقداردهی Repository Variable با نام `VITE_API_BASE_URL` و build مجدد وب و Android.
-2. انتقال نشست مرورگر به HttpOnly Secure Cookie پس از راه‌اندازی دامنه اختصاصی هم‌سایت؛ وب فعلاً memory-only است.
-3. آزمون دو دستگاه با یک حساب، دو حساب مستقل، قطع اینترنت وسط push/pull و بازیابی پس از بسته‌شدن اجباری برنامه.
-4. مهاجرت آزمایشی Google Sheets و مقایسه تعداد/شناسه رکوردها پیش از خاموش‌کردن مسیر قدیمی.
+2. روی هر دستگاه، همگام‌سازی نهایی Google Sheets و سپس اجرای انتقال اولیه به Backend؛ marker هر نصب جداست.
+3. انتقال نشست مرورگر به HttpOnly Secure Cookie پس از راه‌اندازی دامنه اختصاصی هم‌سایت؛ وب فعلاً memory-only است.
+4. آزمون دو دستگاه با یک حساب، دو حساب مستقل، قطع اینترنت وسط push/pull و بازیابی پس از بسته‌شدن اجباری برنامه.
+5. مقایسه تعداد/شناسه رکوردهای مهاجرت‌شده پیش از خاموش‌کردن نهایی مسیر قدیمی.
