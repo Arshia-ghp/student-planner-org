@@ -39,6 +39,18 @@ describe('health endpoints', () => {
     })
   })
 
+  it('marks API responses as non-cacheable on the server', async () => {
+    app = buildApp({ config: testConfig })
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/health/live'
+    })
+
+    expect(response.headers['cache-control']).toBe('no-store')
+    expect(response.headers.pragma).toBe('no-cache')
+  })
+
   it('reports not-ready when the database is not configured', async () => {
     app = buildApp({ config: testConfig })
 

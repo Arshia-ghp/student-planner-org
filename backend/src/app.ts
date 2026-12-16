@@ -80,6 +80,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     })
   })
 
+  // Planner records, account profiles and session responses are private.
+  // Make non-caching an API/server guarantee rather than relying on fetch callers.
+  app.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'no-store')
+    reply.header('Pragma', 'no-cache')
+    return payload
+  })
+
   app.get('/health/live', async () => ({
     ok: true,
     service: 'navanote-api',
