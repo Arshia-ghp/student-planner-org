@@ -21,6 +21,63 @@ export type PlannerSyncResult = {
   ignored: number
 }
 
+export type PlannerSyncConflict = {
+  entityType: 'task' | 'class' | 'deadline'
+  recordId: string
+  localPayload: Task | ClassEvent | Deadline
+  remotePayload: Task | ClassEvent | Deadline
+  serverVersion: string
+}
+
+export class PlannerSyncConflictError extends Error {
+  readonly conflict: PlannerSyncConflict
+
+  constructor(conflict: PlannerSyncConflict) {
+    super('record_conflict')
+    this.name = 'PlannerSyncConflictError'
+    this.conflict = conflict
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function normalizePushError(
+  error: unknown,
+  changes: CloudSyncChange[]
+): unknown {
+  if (
+    !(error instanceof NavaNoteApiError) ||
+    error.status !== 409 ||
+    error.code !== 'record_conflict' ||
+    !isRecord(error.details)
+  ) return error
+
+  const details = error.details
+  if (
+    (details.entityType !== 'task' && details.entityType !== 'class' && details.entityType !== 'deadline') ||
+    typeof details.recordId !== 'string' ||
+    !isRecord(details.current) ||
+    typeof details.current.serverVersion !== 'string' ||
+    !isRecord(details.current.payload) ||
+    typeof details.current.payload.id !== 'string'
+  ) return error
+
+  const local = changes.find(change =>
+    change.entityType === details.entityType && change.recordId === details.recordId
+  )
+  if (!local) return error
+
+  return new PlannerSyncConflictError({
+    entityType: details.entityType,
+    recordId: details.recordId,
+    localPayload: local.payload,
+    remotePayload: details.current.payload as Task | ClassEvent | Deadline,
+    serverVersion: details.current.serverVersion
+  })
+}
+
 function createOperationId(): string {
   if (!globalThis.crypto?.randomUUID) {
     throw new Error('ساخت شناسه امن عملیات Sync در این محیط پشتیبانی نمی‌شود.')
@@ -115,12 +172,16 @@ async function pushWithIdempotentRetry(
     const retryable = error instanceof NavaNoteApiError &&
       (error.status === 0 || error.status >= 500)
 
-    if (!retryable) throw error
+    if (!retryable) throw normalizePushError(error, changes)
 
     // The operation ID is intentionally unchanged: the server returns the
     // stored response if the first request committed but its response was lost.
     await new Promise(resolve => setTimeout(resolve, 350))
-    return api.pushSync(accessToken, operationId, changes)
+    try {
+      return await api.pushSync(accessToken, operationId, changes)
+    } catch (retryError) {
+      throw normalizePushError(retryError, changes)
+    }
   }
 }
 
@@ -229,4 +290,103 @@ export async function syncPlannerDataAndPersist(
   await saveSyncedSnapshot(userId, result.data)
 
   return result
+}
+
+function replaceConflictRecord(
+  data: PlannerData,
+  entityType: PlannerSyncConflict['entityType'],
+  payload: Task | ClassEvent | Deadline
+): PlannerData {
+  if (entityType === 'task') {
+    const item = payload as Task
+    return {
+      ...data,
+      tasks: data.tasks.some(x => x.id === item.id)
+        ? data.tasks.map(x => x.id === item.id ? item : x)
+        : [...data.tasks, item]
+    }
+  }
+  if (entityType === 'class') {
+    const item = payload as ClassEvent
+    return {
+      ...data,
+      classes: data.classes.some(x => x.id === item.id)
+        ? data.classes.map(x => x.id === item.id ? item : x)
+        : [...data.classes, item]
+    }
+  }
+  const item = payload as Deadline
+  return {
+    ...data,
+    deadlines: data.deadlines.some(x => x.id === item.id)
+      ? data.deadlines.map(x => x.id === item.id ? item : x)
+      : [...data.deadlines, item]
+  }
+}
+
+/**
+ * Resolve a record conflict only after the user chooses which version to keep.
+ * "Keep cloud" updates this device and its baseline for that one record.
+ * "Keep local" asks the server to overwrite only if the reviewed serverVersion
+ * is still current; the server assigns a monotonic timestamp.
+ */
+export async function resolvePlannerSyncConflict(
+  api: NavaNoteApi,
+  userId: string,
+  accessToken: string,
+  conflict: PlannerSyncConflict,
+  choice: 'keep_local' | 'keep_cloud',
+  localData: PlannerData
+): Promise<PlannerData> {
+  let chosenPayload: Task | ClassEvent | Deadline
+
+  if (choice === 'keep_local') {
+    const change: CloudSyncChange = {
+      entityType: conflict.entityType,
+      recordId: conflict.recordId,
+      payload: conflict.localPayload as never,
+      resolution: {
+        strategy: 'keep_local',
+        expectedServerVersion: conflict.serverVersion
+      }
+    }
+    const response = await pushWithIdempotentRetry(
+      api,
+      accessToken,
+      createOperationId(),
+      [change]
+    )
+    const accepted = response.results.find(result =>
+      result.entityType === conflict.entityType &&
+      result.recordId === conflict.recordId
+    )
+    if (!accepted || accepted.status !== 'accepted') {
+      throw new Error('سرور نسخه انتخاب‌شده را تأیید نکرد؛ دوباره همگام‌سازی کن.')
+    }
+    chosenPayload = accepted.payload
+  } else {
+    chosenPayload = conflict.remotePayload
+  }
+
+  const nextLocalData = replaceConflictRecord(
+    localData,
+    conflict.entityType,
+    chosenPayload
+  )
+  const previousSnapshot = await loadSyncedSnapshot(userId)
+  const baseline = previousSnapshot ?? {
+    tasks: [],
+    classes: [],
+    deadlines: [],
+    revision: 0
+  }
+  const nextSnapshot = replaceConflictRecord(
+    baseline,
+    conflict.entityType,
+    chosenPayload
+  )
+
+  await saveData(nextLocalData)
+  await saveSyncedSnapshot(userId, nextSnapshot)
+  return nextLocalData
 }
