@@ -14,7 +14,7 @@ type KavenegarResponse = {
 }
 
 function toKavenegarReceptor(phoneE164: string): string {
-  if (!/^\\+989\\d{9}$/.test(phoneE164)) {
+  if (!/^\+989\d{9}$/.test(phoneE164)) {
     throw new SmsDeliveryError()
   }
   // Kavenegar's official VerifyLookup examples use Iranian local mobile
