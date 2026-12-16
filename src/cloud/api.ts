@@ -39,6 +39,11 @@ export type AuthProfile = {
     createdAt: string
   }
   currentDeviceId: string
+  device: {
+    id: string
+    displayName: string | null
+    platform: ApiPlatform
+  }
 }
 
 export type ApiDevice = {
