@@ -316,6 +316,11 @@ describe('OTP authentication routes', () => {
     })
     expect(authenticatedMe.statusCode).toBe(200)
     expect(authenticatedMe.json().user.phone).toBe('+98' + phone.slice(1))
+    expect(authenticatedMe.json().device).toMatchObject({
+      id: verified.device.id,
+      platform: 'android',
+      displayName: 'Test phone'
+    })
 
     const devices = await app.inject({
       method: 'GET',
