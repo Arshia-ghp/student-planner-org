@@ -98,6 +98,15 @@ function maskPhone(phone: string): string {
   return `${phone.slice(0, 4)}••••${phone.slice(-3)}`
 }
 
+function clearLegacySyncCredentials(): void {
+  try {
+    localStorage.removeItem('planner-sync-url')
+    localStorage.removeItem('planner-sync-pin')
+  } catch {
+    // A restricted storage environment must not undo a successful cloud sync.
+  }
+}
+
 function describeConflictVersion(
   entityType: PlannerSyncConflict['entityType'],
   payload: Task | ClassEvent | Deadline
@@ -493,6 +502,9 @@ export default function CloudAccountPanel({
         setAccountMessage('انتقال اولیه این دستگاه کامل شد؛ همگام‌سازی خودکار NavaNote فعال شد.')
       }
 
+      // Once the first-party account sync is confirmed, the retired Sheets
+      // endpoint and PIN are no longer needed on this installation.
+      clearLegacySyncCredentials()
       publishSession(await navanoteSessionStore.load())
       setSyncMessage(
         `همگام‌سازی انجام شد؛ ${result.sent} تغییر ارسال و ${result.received} تغییر از دستگاه‌های دیگر دریافت شد.`
