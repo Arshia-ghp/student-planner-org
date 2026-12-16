@@ -48,10 +48,15 @@ export type ApiDevice = {
   current: boolean
 }
 
+export type SyncConflictResolution = {
+  strategy: 'keep_local'
+  expectedServerVersion: string
+}
+
 export type CloudSyncChange =
-  | { entityType: 'task'; recordId: string; payload: Task }
-  | { entityType: 'class'; recordId: string; payload: ClassEvent }
-  | { entityType: 'deadline'; recordId: string; payload: Deadline }
+  | { entityType: 'task'; recordId: string; payload: Task; resolution?: SyncConflictResolution }
+  | { entityType: 'class'; recordId: string; payload: ClassEvent; resolution?: SyncConflictResolution }
+  | { entityType: 'deadline'; recordId: string; payload: Deadline; resolution?: SyncConflictResolution }
 
 export type SyncPushResult = {
   entityType: 'task' | 'class' | 'deadline'
