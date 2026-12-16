@@ -62,7 +62,7 @@ const deadlinePayload = commonPayload.extend({
 
 const conflictResolutionSchema = z.object({
   strategy: z.literal('keep_local'),
-  expectedServerVersion: z.string().regex(/^\\d{1,19}$/)
+  expectedServerVersion: z.string().regex(/^\d{1,19}$/)
 }).strict()
 
 const changeSchema = z.discriminatedUnion('entityType', [
