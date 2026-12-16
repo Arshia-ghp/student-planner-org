@@ -60,21 +60,29 @@ const deadlinePayload = commonPayload.extend({
   notes: z.string().max(5000).optional()
 }).strict()
 
+const conflictResolutionSchema = z.object({
+  strategy: z.literal('keep_local'),
+  expectedServerVersion: z.string().regex(/^\\d{1,19}$/)
+}).strict()
+
 const changeSchema = z.discriminatedUnion('entityType', [
   z.object({
     entityType: z.literal('task'),
     recordId: recordIdSchema,
-    payload: taskPayload
+    payload: taskPayload,
+    resolution: conflictResolutionSchema.optional()
   }),
   z.object({
     entityType: z.literal('class'),
     recordId: recordIdSchema,
-    payload: classPayload
+    payload: classPayload,
+    resolution: conflictResolutionSchema.optional()
   }),
   z.object({
     entityType: z.literal('deadline'),
     recordId: recordIdSchema,
-    payload: deadlinePayload
+    payload: deadlinePayload,
+    resolution: conflictResolutionSchema.optional()
   })
 ]).superRefine((change, context) => {
   if (change.recordId !== change.payload.id) {
@@ -85,7 +93,7 @@ const changeSchema = z.discriminatedUnion('entityType', [
     })
   }
 
-  if (change.payload.updatedAt > Date.now() + 5 * 60 * 1000) {
+  if (!change.resolution && change.payload.updatedAt > Date.now() + 5 * 60 * 1000) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ['payload', 'updatedAt'],
@@ -104,6 +112,29 @@ const changeSchema = z.discriminatedUnion('entityType', [
     })
   }
 })
+
+function withoutUpdatedAt(value: Record<string, unknown>): Record<string, unknown> {
+  const { updatedAt: _updatedAt, ...rest } = value
+  return rest
+}
+
+function conflictReply(
+  reply: FastifyReply,
+  change: z.infer<typeof changeSchema>,
+  current: StoredRecord
+) {
+  return reply.code(409).send({
+    ok: false,
+    error: 'record_conflict',
+    entityType: change.entityType,
+    recordId: change.recordId,
+    current: {
+      payload: current.payload,
+      serverVersion: current.server_version
+    },
+    incoming: change.payload
+  })
+}
 
 const pushSchema = z.object({
   operationId: z.string().uuid(),
@@ -234,26 +265,41 @@ export function registerSyncRoutes(
           [auth.userId, change.entityType, change.recordId]
         )
         const current = currentResult.rows[0]
-        const incomingPayload = change.payload as Record<string, unknown>
+        let incomingPayload = { ...(change.payload as Record<string, unknown>) }
         let nextVersion = '1'
 
         if (current) {
           const existingUpdatedAt = Number(current.payload.updatedAt)
           const incomingUpdatedAt = Number(incomingPayload.updatedAt)
 
-          if (incomingUpdatedAt < existingUpdatedAt) {
-            ignoredCount += 1
-            results.push({
-              entityType: change.entityType,
-              recordId: change.recordId,
-              status: 'ignored',
-              serverVersion: current.server_version,
-              payload: current.payload
-            })
-            continue
-          }
+          if (change.resolution) {
+            // A deliberate "keep this device" choice is accepted only against
+            // the exact server version the user reviewed. A concurrent update
+            // therefore becomes a fresh conflict instead of being overwritten.
+            if (change.resolution.expectedServerVersion !== current.server_version) {
+              await client.query('ROLLBACK')
+              return conflictReply(reply, change, current)
+            }
+            incomingPayload.updatedAt = Math.max(Date.now(), existingUpdatedAt + 1)
+          } else if (incomingUpdatedAt < existingUpdatedAt) {
+            if (isDeepStrictEqual(
+              withoutUpdatedAt(incomingPayload),
+              withoutUpdatedAt(current.payload)
+            )) {
+              ignoredCount += 1
+              results.push({
+                entityType: change.entityType,
+                recordId: change.recordId,
+                status: 'unchanged',
+                serverVersion: current.server_version,
+                payload: current.payload
+              })
+              continue
+            }
 
-          if (incomingUpdatedAt === existingUpdatedAt) {
+            await client.query('ROLLBACK')
+            return conflictReply(reply, change, current)
+          } else if (incomingUpdatedAt === existingUpdatedAt) {
             if (isDeepStrictEqual(incomingPayload, current.payload)) {
               ignoredCount += 1
               results.push({
@@ -267,18 +313,16 @@ export function registerSyncRoutes(
             }
 
             await client.query('ROLLBACK')
-            return reply.code(409).send({
-              ok: false,
-              error: 'record_conflict',
-              entityType: change.entityType,
-              recordId: change.recordId,
-              current: {
-                payload: current.payload,
-                serverVersion: current.server_version
-              }
-            })
+            return conflictReply(reply, change, current)
           }
 
+          // Keep updatedAt monotonic per record. Clients use it only to merge
+          // records locally; the server remains the authority on the ordering.
+          incomingPayload.updatedAt = Math.max(
+            Date.now(),
+            existingUpdatedAt + 1,
+            Number(incomingPayload.updatedAt)
+          )
           nextVersion = (BigInt(current.server_version) + 1n).toString()
           await client.query(
             `UPDATE planner_records
@@ -297,6 +341,7 @@ export function registerSyncRoutes(
             ]
           )
         } else {
+          incomingPayload.updatedAt = Math.max(Date.now(), Number(incomingPayload.updatedAt))
           await client.query(
             `INSERT INTO planner_records (
                user_id, entity_type, record_id, payload, server_version, deleted_at
