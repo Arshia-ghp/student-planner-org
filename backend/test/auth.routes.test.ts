@@ -463,6 +463,38 @@ describe('OTP authentication routes', () => {
     expect(refresh.statusCode).toBe(401)
   })
 
+  it('removes OTP challenges older than seven days before evaluating new requests', async () => {
+    await pool.query(
+      `INSERT INTO auth_otp_challenges (
+         phone_e164, purpose, code_hash, attempts, max_attempts,
+         resend_after, expires_at, request_ip_hash, created_at
+       )
+       VALUES (
+         $1, 'signup_login', $2, 0, 5,
+         NOW() - INTERVAL '8 days',
+         NOW() - INTERVAL '8 days' + INTERVAL '3 minutes',
+         $3,
+         NOW() - INTERVAL '8 days'
+       )`,
+      [phone, Buffer.alloc(32), Buffer.alloc(32)]
+    )
+
+    const request = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    expect(request.statusCode).toBe(200)
+
+    const oldRows = await pool.query(
+      `SELECT id FROM auth_otp_challenges
+       WHERE phone_e164 = $1 AND created_at < NOW() - INTERVAL '7 days'`,
+      [phone]
+    )
+    expect(oldRows.rowCount).toBe(0)
+    expect(deliveredCodes).toHaveLength(1)
+  })
+
   it('rejects malformed phone and code inputs', async () => {
     const badPhone = await app.inject({
       method: 'POST',

@@ -187,6 +187,15 @@ export function registerSyncRoutes(
         [`sync:user:${auth.userId}`, 842019319]
       )
 
+      // Idempotency is guaranteed for 30 days; retain operation responses
+      // long enough for offline retries without growing this table forever.
+      await client.query(
+        `DELETE FROM sync_operations
+         WHERE user_id = $1
+           AND created_at < NOW() - INTERVAL '30 days'`,
+        [auth.userId]
+      )
+
       const prior = await client.query<{
         request_hash: Buffer
         change_id: string | null

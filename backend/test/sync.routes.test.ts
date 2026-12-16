@@ -374,6 +374,46 @@ describe('incremental planner sync', () => {
     expect(secondPage.json().changes[0].recordId).toBe('page-3')
   })
 
+  it('cleans idempotency responses older than thirty days for the active account', async () => {
+    const user = await login(phoneA)
+    const expiredOperationId = randomUUID()
+    const currentOperationId = randomUUID()
+
+    await pool.query(
+      `INSERT INTO sync_operations (
+         user_id, operation_id, request_hash, change_id, response, created_at
+       )
+       VALUES ($1, $2, $3, NULL, $4::jsonb, NOW() - INTERVAL '31 days')`,
+      [
+        user.user.id,
+        expiredOperationId,
+        Buffer.alloc(32),
+        JSON.stringify({ ok: true, acceptedCount: 0 })
+      ]
+    )
+
+    const response = await push(user.accessToken, [
+      task('retention-test-task', Date.now())
+    ], currentOperationId)
+    expect(response.statusCode).toBe(200)
+
+    const oldOperation = await pool.query(
+      `SELECT operation_id
+       FROM sync_operations
+       WHERE user_id = $1 AND operation_id = $2`,
+      [user.user.id, expiredOperationId]
+    )
+    expect(oldOperation.rowCount).toBe(0)
+
+    const newOperation = await pool.query(
+      `SELECT operation_id
+       FROM sync_operations
+       WHERE user_id = $1 AND operation_id = $2`,
+      [user.user.id, currentOperationId]
+    )
+    expect(newOperation.rowCount).toBe(1)
+  })
+
   it('validates record schemas, calendar dates, request ownership and cursor shape', async () => {
     const user = await login(phoneA)
     const invalidDate = await push(user.accessToken, [

@@ -125,6 +125,12 @@ export function registerAuthRoutes(
         [`otp:ip:${ipHash.toString('hex')}`, 842019318]
       )
 
+      // Bound challenge-table growth while preserving the hourly rate-limit window.
+      await client.query(
+        `DELETE FROM auth_otp_challenges
+         WHERE created_at < NOW() - INTERVAL '7 days'`
+      )
+
       const counts = await client.query<{
         phone_count: string
         ip_count: string

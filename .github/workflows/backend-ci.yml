@@ -105,5 +105,5 @@ jobs:
 
           applied_migrations=$("${compose[@]}" exec -T postgres sh -ec \
             'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -c "SELECT COUNT(*) FROM schema_migrations"')
-          test "$applied_migrations" = "2"
+          test "$applied_migrations" = "3"
           echo "Production container smoke test passed; migrations applied: $applied_migrations"
