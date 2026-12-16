@@ -575,6 +575,123 @@ export async function saveSyncCursor(accountId: string, cursor: string): Promise
   }
 }
 
+
+type SyncedSnapshotRecord = {
+  schemaVersion: 1
+  accountId: string
+  savedAt: number
+  payload: PlannerData
+}
+
+function syncedSnapshotRecordKey(accountId: string): string {
+  const normalized = accountId.trim()
+  if (!normalized || normalized.length > 128) {
+    throw new Error('شناسه حساب برای ثبت وضعیت همگام‌سازی معتبر نیست.')
+  }
+  return `synced-snapshot-v1:${normalized}`
+}
+
+function parseSyncedSnapshot(value: unknown, accountId: string): PlannerData | null {
+  if (!value || typeof value !== 'object') return null
+  const record = value as Partial<SyncedSnapshotRecord>
+  if (
+    record.schemaVersion !== 1 ||
+    record.accountId !== accountId ||
+    typeof record.savedAt !== 'number' ||
+    !Number.isFinite(record.savedAt) ||
+    !record.payload
+  ) return null
+  return normalizePlannerData(record.payload)
+}
+
+/**
+ * Last acknowledged cloud state for this account on this installation.
+ * It is non-secret metadata used to calculate outbound deltas; it is never
+ * included in user backups or shared between accounts.
+ */
+export async function loadSyncedSnapshot(accountId: string): Promise<PlannerData | null> {
+  const key = syncedSnapshotRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+
+  try {
+    const db = await openDatabase()
+    const indexed = parseSyncedSnapshot(await readRecord(db, key), accountId)
+    if (indexed) return indexed
+
+    let fallback: PlannerData | null = null
+    try {
+      const raw = localStorage.getItem(fallbackKey)
+      fallback = raw ? parseSyncedSnapshot(JSON.parse(raw), accountId) : null
+    } catch { /* IndexedDB remains the primary metadata store. */ }
+
+    if (!fallback) return null
+
+    const record: SyncedSnapshotRecord = {
+      schemaVersion: 1,
+      accountId,
+      savedAt: Date.now(),
+      payload: fallback
+    }
+    await writeRecord(db, key, record)
+    const verified = parseSyncedSnapshot(await readRecord(db, key), accountId)
+    if (!verified || JSON.stringify(verified) !== JSON.stringify(fallback)) {
+      throw new Error('تأیید بازیابی وضعیت همگام‌سازی ناموفق بود.')
+    }
+    return verified
+  } catch {
+    try {
+      const raw = localStorage.getItem(fallbackKey)
+      return raw ? parseSyncedSnapshot(JSON.parse(raw), accountId) : null
+    } catch {
+      return null
+    }
+  }
+}
+
+export async function saveSyncedSnapshot(accountId: string, data: PlannerData): Promise<void> {
+  const key = syncedSnapshotRecordKey(accountId)
+  const fallbackKey = `navanote-${key}`
+  const payload = normalizePlannerData(data)
+  if (!payload) throw new Error('داده برای ثبت وضعیت همگام‌سازی معتبر نیست.')
+
+  const record: SyncedSnapshotRecord = {
+    schemaVersion: 1,
+    accountId,
+    savedAt: Date.now(),
+    payload
+  }
+  let indexedError: unknown = null
+
+  try {
+    const db = await openDatabase()
+    await writeRecord(db, key, record)
+    const verified = parseSyncedSnapshot(await readRecord(db, key), accountId)
+    if (!verified || JSON.stringify(verified) !== JSON.stringify(payload)) {
+      throw new Error('تأیید ذخیره وضعیت همگام‌سازی با خواندن مجدد ناموفق بود.')
+    }
+    try { localStorage.removeItem(fallbackKey) } catch { /* IndexedDB is authoritative. */ }
+    return
+  } catch (error) {
+    indexedError = error
+  }
+
+  try {
+    localStorage.setItem(fallbackKey, JSON.stringify(record))
+    const verified = parseSyncedSnapshot(
+      JSON.parse(localStorage.getItem(fallbackKey) || 'null'),
+      accountId
+    )
+    if (!verified || JSON.stringify(verified) !== JSON.stringify(payload)) {
+      throw new Error('تأیید ذخیره جایگزین وضعیت همگام‌سازی ناموفق بود.')
+    }
+  } catch {
+    throw new Error(
+      'ذخیره وضعیت همگام‌سازی ناموفق بود؛ در اجرای بعدی ممکن است برخی موارد دوباره ارسال شوند. ' +
+      (indexedError instanceof Error ? indexedError.message : '')
+    )
+  }
+}
+
 type CloudBootstrapRecord = {
   schemaVersion: 1
   accountId: string
