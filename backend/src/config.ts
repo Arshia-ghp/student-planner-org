@@ -9,6 +9,7 @@ const environmentSchema = z.object({
   CORS_ORIGINS: z.string().trim().min(1).default(
     'http://localhost:5173,http://127.0.0.1:5173,https://localhost,https://arshia-ghp.github.io'
   ),
+  WEB_SESSION_COOKIE_ORIGIN: z.string().trim().default(''),
   TRUST_PROXY_CIDRS: z.string().default(''),
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(10000).default(120),
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).max(3600000).default(60000),
@@ -60,6 +61,7 @@ export type AppConfig = {
   databaseUrl?: string
   databaseSsl: boolean
   corsOrigins: string[]
+  webSessionCookieOrigin?: string
   trustProxy: string[]
   rateLimitMax: number
   rateLimitWindowMs: number
@@ -85,6 +87,24 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('Wildcard CORS origins are not permitted.')
   }
 
+  let webSessionCookieOrigin: string | undefined
+  if (value.WEB_SESSION_COOKIE_ORIGIN) {
+    let parsedOrigin: URL
+    try {
+      parsedOrigin = new URL(value.WEB_SESSION_COOKIE_ORIGIN)
+    } catch {
+      throw new Error('WEB_SESSION_COOKIE_ORIGIN must be a valid HTTPS origin.')
+    }
+    if (
+      parsedOrigin.protocol !== 'https:' ||
+      parsedOrigin.origin !== value.WEB_SESSION_COOKIE_ORIGIN ||
+      !corsOrigins.includes(parsedOrigin.origin)
+    ) {
+      throw new Error('WEB_SESSION_COOKIE_ORIGIN must be an exact HTTPS origin listed in CORS_ORIGINS.')
+    }
+    webSessionCookieOrigin = parsedOrigin.origin
+  }
+
   const trustProxy = value.TRUST_PROXY_CIDRS
     .split(',')
     .map(address => address.trim())
@@ -97,6 +117,7 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: value.DATABASE_URL,
     databaseSsl: value.DATABASE_SSL === 'require',
     corsOrigins,
+    webSessionCookieOrigin,
     trustProxy,
     rateLimitMax: value.RATE_LIMIT_MAX,
     rateLimitWindowMs: value.RATE_LIMIT_WINDOW_MS,
