@@ -150,7 +150,8 @@ describe('OTP authentication routes', () => {
         code: deliveredCodes[0],
         deviceKey,
         platform: 'web',
-        displayName: 'NavaNote browser'
+        displayName: 'NavaNote browser',
+        cookieSession: true
       }
     })
     expect(verified.statusCode).toBe(200)
