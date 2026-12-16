@@ -132,6 +132,16 @@ function isAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
 }
 
+function canRestoreWebCookieSession(): boolean {
+  const configuredOrigin = import.meta.env.VITE_WEB_SESSION_COOKIE_ORIGIN?.trim()
+  return Boolean(
+    !isAndroid() &&
+    configuredOrigin &&
+    typeof window !== 'undefined' &&
+    window.location.origin === configuredOrigin
+  )
+}
+
 /**
  * A cached access token can still be revoked server-side before its expiry.
  * Validate it once when restoring the UI; on 401, rotate the refresh token and
@@ -211,6 +221,45 @@ export default function CloudAccountPanel({
         if (!active) return
 
         if (!stored) {
+          if (canRestoreWebCookieSession()) {
+            try {
+              // The browser refresh credential is an HttpOnly cookie. It is
+              // never returned to JavaScript or persisted in browser storage.
+              const refreshed = await api.refresh()
+              if (refreshed.refreshMode !== 'cookie') {
+                throw new SessionStoreError('پاسخ بازیابی امن مرورگر معتبر نیست.')
+              }
+              const profile = await api.me(refreshed.accessToken)
+              const restored = createAuthSession({
+                ok: true,
+                tokenType: 'Bearer',
+                refreshMode: 'cookie',
+                accessToken: refreshed.accessToken,
+                accessExpiresInSeconds: refreshed.accessExpiresInSeconds,
+                refreshExpiresInSeconds: refreshed.refreshExpiresInSeconds,
+                user: profile.user,
+                device: profile.device
+              })
+              await navanoteSessionStore.save(restored)
+              if (!active) return
+              const completed = await hasCompletedCloudBootstrap(restored.user.id)
+              if (!active) return
+              publishSession(restored)
+              setBootstrapComplete(completed)
+              setBootstrapReady(true)
+              onSessionChange(completed)
+              setAccountMessage('ورود امن مرورگر بازیابی شد.')
+              return
+            } catch (error) {
+              if (!active) return
+              // No cookie is normal on a new browser or after logout. Surface
+              // only network/server failures; an expired cookie is a signed-out state.
+              if (!(error instanceof NavaNoteApiError && error.status === 401)) {
+                setAccountMessage(errorMessage(error))
+              }
+            }
+          }
+
           publishSession(null)
           setBootstrapComplete(false)
           setBootstrapReady(true)
@@ -571,7 +620,7 @@ export default function CloudAccountPanel({
     try {
       const stored = await navanoteSessionStore.load()
       if (stored && api) {
-        await api.logout(stored.refreshToken).catch(() => undefined)
+        await api.logout(stored.refreshMode === 'cookie' ? undefined : stored.refreshToken).catch(() => undefined)
       }
       await navanoteSessionStore.clear()
       autoBootstrapAttemptedFor.current = null
@@ -648,7 +697,9 @@ export default function CloudAccountPanel({
             <span>
               {isAndroid()
                 ? 'نشست این دستگاه با AES-GCM رمزگذاری شده و کلید آن در Android Keystore نگهداری می‌شود.'
-                : 'نشست وب فقط تا زمان بازبودن همین صفحه در حافظه می‌ماند. با تازه‌سازی یا بستن صفحه باید دوباره کد ورود بگیری؛ ذخیره ناامن توکن در مرورگر انجام نمی‌شود.'}
+                : session.refreshMode === 'cookie'
+                ? 'نشست وب با کوکی HttpOnly و SameSite=Strict مدیریت می‌شود؛ توکن تمدید در JavaScript یا فضای ذخیره‌سازی مرورگر قابل خواندن نیست.'
+                : 'نشست وب این مبدأ در حافظه می‌ماند. تا زمان فعال‌شدن دامنه هم‌سایت، با تازه‌سازی صفحه باید دوباره کد ورود بگیری؛ توکن در localStorage ذخیره نمی‌شود.'}
             </span>
           </div>
 
