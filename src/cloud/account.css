@@ -72,3 +72,8 @@
 .account-conflict-version b{font-size:10px;color:var(--text-strong)}
 .account-conflict-version small{font-size:9px;line-height:1.8;color:var(--muted);overflow-wrap:anywhere}
 @media(max-width:520px){.account-conflict-versions{grid-template-columns:1fr}}
+
+.account-bootstrap-loading{flex-wrap:wrap}
+.account-bootstrap-loading>span{flex:1 1 100%;min-width:0;line-height:1.9}
+.account-bootstrap-loading>button{min-height:40px}
+@media(max-width:700px){.account-bootstrap-loading>button{flex:1 1 100%}}
