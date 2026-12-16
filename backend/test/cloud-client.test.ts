@@ -71,17 +71,20 @@ describe('NavaNote API client', () => {
     )
     const api = new NavaNoteApi('https://api.example.test', fetcher)
 
-    await expect(api.requestOtp('09123456789')).rejects.toMatchObject({
-      status: 429,
-      code: 'otp_rate_limited'
-    })
+    let caught: unknown
     try {
       await api.requestOtp('09123456789')
     } catch (error) {
-      expect(error).toBeInstanceOf(NavaNoteApiError)
-      expect((error as Error).message).toBe('otp_rate_limited')
-      expect((error as Error).message).not.toContain('private detail')
+      caught = error
     }
+
+    expect(caught).toBeInstanceOf(NavaNoteApiError)
+    expect(caught).toMatchObject({
+      status: 429,
+      code: 'otp_rate_limited'
+    })
+    expect((caught as Error).message).toBe('otp_rate_limited')
+    expect((caught as Error).message).not.toContain('private detail')
   })
 })
 
