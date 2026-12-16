@@ -146,7 +146,7 @@ export async function syncPlannerData(
   let cursor = savedCursor
   let cursorValue = validateCursor(savedCursor)
 
-  const outbound = toOutboundChanges(localData)
+  const outbound = toOutboundChanges(localData, lastSyncedData)
 
   for (let offset = 0; offset < outbound.length; offset += PUSH_BATCH_SIZE) {
     const batch = outbound.slice(offset, offset + PUSH_BATCH_SIZE)
