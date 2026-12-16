@@ -34,8 +34,8 @@ jobs:
     env:
       # A public API base URL only; never put server secrets in VITE_* variables.
       VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
-  # Set only after the web app is served from the exact trusted HTTPS origin.
-  VITE_WEB_SESSION_COOKIE_ORIGIN: ${{ vars.VITE_WEB_SESSION_COOKIE_ORIGIN }}
+      # Set only after the web app is served from the exact trusted HTTPS origin.
+      VITE_WEB_SESSION_COOKIE_ORIGIN: ${{ vars.VITE_WEB_SESSION_COOKIE_ORIGIN }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
