@@ -661,10 +661,20 @@ export function registerAuthRoutes(
       return invalidRefresh(reply)
     }
 
+    // Revoke the entire refresh-token family, not only the presented row.
+    // If refresh rotated this token just before logout acquired its row lock,
+    // the presented token is already revoked but its replacement must be too.
     await pool.query(
-      `UPDATE auth_refresh_sessions
-       SET revoked_at = NOW(), revoke_reason = 'logout'
-       WHERE token_hash = $1 AND revoked_at IS NULL`,
+      `WITH target_family AS (
+         SELECT family_id
+         FROM auth_refresh_sessions
+         WHERE token_hash = $1
+       )
+       UPDATE auth_refresh_sessions AS session
+       SET revoked_at = COALESCE(session.revoked_at, NOW()),
+           revoke_reason = COALESCE(session.revoke_reason, 'logout')
+       WHERE session.family_id IN (SELECT family_id FROM target_family)
+         AND session.revoked_at IS NULL`,
       [hashRefreshToken(parsed.data.refreshToken)]
     )
 

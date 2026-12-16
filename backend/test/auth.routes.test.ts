@@ -278,7 +278,7 @@ describe('OTP authentication routes', () => {
     expect(challenge.rows[0].consumed_at).not.toBeNull()
   })
 
-  it('makes logout idempotent and prevents further refresh', async () => {
+  it('revokes the entire refresh family when logout races after token rotation', async () => {
     await app.inject({
       method: 'POST',
       url: '/v1/auth/otp/request',
@@ -298,6 +298,17 @@ describe('OTP authentication routes', () => {
     expect(verifiedResponse.statusCode).toBe(200)
     const verified = verifiedResponse.json()
 
+    const rotatedResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(rotatedResponse.statusCode).toBe(200)
+    const rotated = rotatedResponse.json()
+    expect(rotated.refreshToken).not.toBe(verified.refreshToken)
+
+    // The old token has already been rotated. Logging out with it must still
+    // revoke the replacement token in the same family.
     const logout = await app.inject({
       method: 'POST',
       url: '/v1/auth/logout',
@@ -306,12 +317,32 @@ describe('OTP authentication routes', () => {
     expect(logout.statusCode).toBe(200)
     expect(logout.json()).toEqual({ ok: true })
 
-    const refresh = await app.inject({
+    const oldRefresh = await app.inject({
       method: 'POST',
       url: '/v1/auth/refresh',
       payload: { refreshToken: verified.refreshToken }
     })
-    expect(refresh.statusCode).toBe(401)
+    const newRefresh = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/refresh',
+      payload: { refreshToken: rotated.refreshToken }
+    })
+    const newAccess = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${rotated.accessToken}` }
+    })
+
+    expect(oldRefresh.statusCode).toBe(401)
+    expect(newRefresh.statusCode).toBe(401)
+    expect(newAccess.statusCode).toBe(401)
+
+    const secondLogout = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/logout',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(secondLogout.statusCode).toBe(200)
   })
 
   it('revokes a device and all of its sessions', async () => {
