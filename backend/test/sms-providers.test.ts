@@ -97,7 +97,7 @@ describe('Kavenegar SMS adapter', () => {
     expect(endpoint.origin).toBe('https://api.kavenegar.com')
     expect(endpoint.pathname).toBe('/v1/test-kavenegar-api-key/verify/lookup.json')
     expect(init?.method).toBe('GET')
-    expect(endpoint.searchParams.get('receptor')).toBe('00' + testPhone.slice(1))
+    expect(endpoint.searchParams.get('receptor')).toBe('09' + '123456789')
     expect(endpoint.searchParams.get('token')).toBe('004281')
     expect(endpoint.searchParams.get('template')).toBe('navanoteLogin')
     expect(endpoint.searchParams.get('type')).toBe('sms')
