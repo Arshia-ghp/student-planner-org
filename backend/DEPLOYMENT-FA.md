@@ -9,7 +9,7 @@
 - Automatic SQL migrations before the API starts.
 - PostgreSQL archive backup and explicit restore procedure.
 
-The current app remains on GitHub Pages. The API gets its own domain, for example `api.example.ir`.
+The current app remains on GitHub Pages during the migration. The API gets its own domain, for example `api.navanote.ir`. For persistent browser login, the web app must later move to a same-site HTTPS origin such as `app.navanote.ir`; the two subdomains are same-site but remain separate origins.
 
 ## Minimum first-release target
 
@@ -43,7 +43,7 @@ openssl rand -hex 32
 openssl rand -hex 32
 ```
 
-Set `API_DOMAIN`, `ACME_EMAIL`, PostgreSQL credentials, CORS origins, the two independent application secrets, and the selected SMS provider values. `POSTGRES_PASSWORD` is hex so it is safe inside the PostgreSQL connection URL.
+Set `API_DOMAIN`, `ACME_EMAIL`, PostgreSQL credentials, CORS origins, the two independent application secrets, and the selected SMS provider values. Keep `WEB_SESSION_COOKIE_ORIGIN` empty while using GitHub Pages. After the custom web origin is live and included exactly in `CORS_ORIGINS`, set it to `https://app.navanote.ir`. `POSTGRES_PASSWORD` is hex so it is safe inside the PostgreSQL connection URL.
 
 Do not use `DATABASE_SSL=require` for the private container-to-container PostgreSQL connection. The database network is internal to Docker and does not publish port 5432.
 
@@ -97,7 +97,7 @@ ops/restore-postgres.sh /var/backups/navanote/navanote-YYYYMMDDTHHMMSSZ.dump
 - Restrict the firewall to SSH administration, TCP 80 and TCP 443.
 - Caddy has the fixed edge IP `172.29.0.2`; `TRUST_PROXY_CIDRS` trusts only `172.29.0.2/32`, not the entire edge network.
 - The app continues to use the old Google Apps Script sync until the new API has passed real two-device migration checks.
-- Web refresh-token storage remains memory-only. A browser session expires on page reload until an HttpOnly-cookie design on a same-site custom domain is implemented.
+- Browser refresh tokens use a host-only `__Host-` cookie with `HttpOnly`, `Secure`, `SameSite=Strict`, and `Path=/` only when the request Origin exactly matches `WEB_SESSION_COOKIE_ORIGIN`. Until the custom same-site web origin is configured, the published GitHub Pages build retains its existing memory-only browser session behavior. Android continues to receive rotating refresh tokens for Android Keystore storage.
 
 ## Not yet executed
 
