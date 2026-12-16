@@ -157,6 +157,133 @@ describe('resumable planner sync client', () => {
     ])
   })
 
+  it('sends only records that differ from the last acknowledged account snapshot', async () => {
+    const baseline = sampleData(3)
+    const local = sampleData(3)
+    local.tasks[1] = {
+      ...local.tasks[1],
+      title: 'Updated task 1',
+      updatedAt: now + 500
+    }
+
+    let pushed: Array<{ entityType: string; recordId: string }> = []
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/v1/sync/push')) {
+        const body = JSON.parse(String(init?.body))
+        pushed = body.changes
+        return jsonResponse({
+          ok: true,
+          duplicate: false,
+          acceptedCount: body.changes.length,
+          ignoredCount: 0,
+          cursor: '4',
+          results: body.changes.map((change: { entityType: string; recordId: string; payload: unknown }) => ({
+            ...change,
+            status: 'accepted',
+            serverVersion: '2'
+          }))
+        })
+      }
+
+      return jsonResponse({
+        ok: true,
+        changes: [],
+        nextCursor: '4',
+        hasMore: false
+      })
+    }
+
+    const result = await syncPlannerData(
+      new NavaNoteApi('https://api.example.test', fetcher),
+      'access-token',
+      local,
+      '4',
+      baseline
+    )
+
+    expect(pushed).toEqual([{ entityType: 'task', recordId: 'task-1' }])
+    expect(result.sent).toBe(1)
+    expect(result.data.tasks).toHaveLength(3)
+    expect(result.data.tasks.find(task => task.id === 'task-1')?.title).toBe('Updated task 1')
+  })
+
+  it('does not make an empty push when all local records are already acknowledged', async () => {
+    const local = sampleData(2)
+    const methods: string[] = []
+
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      methods.push(`${init?.method ?? 'GET'} ${url.pathname}`)
+      if (url.pathname.endsWith('/v1/sync/push')) {
+        throw new Error('An empty or unnecessary push must not be sent')
+      }
+      return jsonResponse({
+        ok: true,
+        changes: [],
+        nextCursor: '9',
+        hasMore: false
+      })
+    }
+
+    const result = await syncPlannerData(
+      new NavaNoteApi('https://api.example.test', fetcher),
+      'access-token',
+      local,
+      '9',
+      local
+    )
+
+    expect(methods).toEqual(['GET /v1/sync/pull'])
+    expect(result.sent).toBe(0)
+    expect(result.received).toBe(0)
+    expect(result.cursor).toBe('9')
+  })
+
+  it('treats JSON object key ordering as irrelevant when calculating local changes', async () => {
+    const local = sampleData(1)
+    const baseline: PlannerData = {
+      tasks: [{
+        done: false,
+        updatedAt: now,
+        priority: 'normal',
+        title: 'Task 0',
+        id: 'task-0'
+      }],
+      classes: [],
+      deadlines: [],
+      revision: 1
+    }
+    let pushCount = 0
+
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/v1/sync/push')) {
+        pushCount += 1
+        return jsonResponse({
+          ok: true,
+          duplicate: false,
+          acceptedCount: 1,
+          ignoredCount: 0,
+          cursor: '1',
+          results: []
+        })
+      }
+      return jsonResponse({ ok: true, changes: [], nextCursor: '0', hasMore: false })
+    }
+
+    const result = await syncPlannerData(
+      new NavaNoteApi('https://api.example.test', fetcher),
+      'access-token',
+      local,
+      '0',
+      baseline
+    )
+
+    expect(pushCount).toBe(0)
+    expect(result.sent).toBe(0)
+  })
+
   it('retries a possibly committed push with exactly the same operationId', async () => {
     const local = sampleData(1)
     const operationIds: string[] = []
