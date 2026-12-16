@@ -132,10 +132,19 @@ function isAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
 }
 
+function supportsWebCookieSessions(): boolean {
+  return Boolean(
+    typeof navigator !== 'undefined' &&
+    navigator.locks &&
+    typeof navigator.locks.request === 'function'
+  )
+}
+
 function canRestoreWebCookieSession(): boolean {
   const configuredOrigin = import.meta.env.VITE_WEB_SESSION_COOKIE_ORIGIN?.trim()
   return Boolean(
     !isAndroid() &&
+    supportsWebCookieSessions() &&
     configuredOrigin &&
     typeof window !== 'undefined' &&
     window.location.origin === configuredOrigin
@@ -341,7 +350,8 @@ export default function CloudAccountPanel({
         code: otp.trim(),
         deviceKey,
         platform,
-        displayName: isAndroid() ? 'گوشی NavaNote' : 'مرورگر NavaNote'
+        displayName: isAndroid() ? 'گوشی NavaNote' : 'مرورگر NavaNote',
+        cookieSession: supportsWebCookieSessions()
       })
 
       const nextSession = createAuthSession(login)
