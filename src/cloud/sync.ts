@@ -319,7 +319,9 @@ export async function syncPlannerDataAndPersist(
   api: NavaNoteApi,
   userId: string,
   accessToken: string,
-  localData: PlannerData
+  localData: PlannerData,
+  getLatestLocalData: () => PlannerData = () => localData,
+  onMergedDataChange?: (data: PlannerData) => void
 ): Promise<PlannerSyncResult> {
   const [savedCursor, lastSyncedData] = await Promise.all([
     loadSyncCursor(userId),
@@ -333,14 +335,21 @@ export async function syncPlannerDataAndPersist(
     lastSyncedData
   )
 
-  // Persist the merged planner data before advancing the remote cursor. The
-  // acknowledged snapshot is written last: a failed snapshot write only causes
-  // safe duplicate sends on the next run, never a missed local change.
-  await saveData(result.data)
+  // Rebase the network result onto the latest in-memory state. The user may
+  // have edited or added records while push/pull was in flight; persisting the
+  // original request snapshot here would briefly overwrite those newer edits.
+  const latestLocalData = getLatestLocalData()
+  const persistedData = mergeData(latestLocalData, result.data)
+  onMergedDataChange?.(persistedData)
+
+  // Persist the rebased local data before advancing the remote cursor. Keep the
+  // acknowledged baseline equal to what the server actually confirmed, not the
+  // rebased data: newer local edits must remain eligible for the next push.
+  await saveData(persistedData)
   await saveSyncCursor(userId, result.cursor)
   await saveSyncedSnapshot(userId, result.data)
 
-  return result
+  return { ...result, data: persistedData }
 }
 
 function replaceConflictRecord(

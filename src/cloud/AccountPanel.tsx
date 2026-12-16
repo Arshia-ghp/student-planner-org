@@ -516,7 +516,12 @@ export default function CloudAccountPanel({
           api,
           latestSession.user.id,
           token,
-          dataRef.current
+          dataRef.current,
+          () => dataRef.current,
+          mergedData => {
+            dataRef.current = mergedData
+            onDataChange(mergedData)
+          }
         )
       } catch (error) {
         // A token can be revoked between refresh and a protected Sync request.
@@ -533,7 +538,12 @@ export default function CloudAccountPanel({
           api,
           latestSession.user.id,
           token,
-          dataRef.current
+          dataRef.current,
+          () => dataRef.current,
+          mergedData => {
+            dataRef.current = mergedData
+            onDataChange(mergedData)
+          }
         )
       }
 

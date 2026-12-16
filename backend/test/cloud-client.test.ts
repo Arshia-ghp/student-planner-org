@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { PlannerData } from '../../src/types.js'
 import { NavaNoteApi, NavaNoteApiError } from '../../src/cloud/api.js'
-import { resolvePlannerSyncConflict, syncPlannerData, type PlannerSyncConflict } from '../../src/cloud/sync.js'
+import { resolvePlannerSyncConflict, syncPlannerData, syncPlannerDataAndPersist, type PlannerSyncConflict } from '../../src/cloud/sync.js'
 import * as storage from '../../src/storage.js'
 
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -671,6 +671,86 @@ describe('resumable planner sync client', () => {
       const savedBaseline = saveSnapshotSpy.mock.calls[0][1]
       expect(savedBaseline.tasks[0]).toEqual(acceptedPayload)
       expect(savedBaseline.tasks[1]).toEqual(initial.tasks[1])
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('rebases edits made during network sync and keeps the acknowledged baseline separate', async () => {
+    const initial = sampleData(1)
+    let latestLocal = initial
+    let markRequestStarted: (() => void) | undefined
+    let releaseRequest: (() => void) | undefined
+    const requestStarted = new Promise<void>(resolve => { markRequestStarted = resolve })
+    const blockedRequest = new Promise<void>(resolve => { releaseRequest = resolve })
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/v1/sync/push')) {
+        const body = JSON.parse(String(init?.body))
+        markRequestStarted?.()
+        await blockedRequest
+        return jsonResponse({
+          ok: true,
+          duplicate: false,
+          acceptedCount: body.changes.length,
+          ignoredCount: 0,
+          cursor: '11',
+          results: body.changes.map((change: { entityType: string; recordId: string; payload: unknown }) => ({
+            entityType: change.entityType,
+            recordId: change.recordId,
+            status: 'accepted',
+            serverVersion: '1',
+            payload: change.payload
+          }))
+        })
+      }
+      if (url.pathname.endsWith('/v1/sync/pull')) {
+        return jsonResponse({ ok: true, changes: [], nextCursor: '11', hasMore: false })
+      }
+      throw new Error('Unexpected API request')
+    }
+
+    const saveDataSpy = vi.spyOn(storage, 'saveData').mockResolvedValue()
+    const loadCursorSpy = vi.spyOn(storage, 'loadSyncCursor').mockResolvedValue('0')
+    const loadSnapshotSpy = vi.spyOn(storage, 'loadSyncedSnapshot').mockResolvedValue(null)
+    const saveCursorSpy = vi.spyOn(storage, 'saveSyncCursor').mockResolvedValue()
+    const saveSnapshotSpy = vi.spyOn(storage, 'saveSyncedSnapshot').mockResolvedValue()
+    let appliedData: PlannerData | null = null
+
+    try {
+      const pendingSync = syncPlannerDataAndPersist(
+        new NavaNoteApi('https://api.example.test', fetcher),
+        'user-1',
+        'access-token',
+        initial,
+        () => latestLocal,
+        merged => {
+          latestLocal = merged
+          appliedData = merged
+        }
+      )
+
+      await requestStarted
+      latestLocal = {
+        ...latestLocal,
+        tasks: [
+          { ...latestLocal.tasks[0], title: 'Edited during sync', updatedAt: now + 500 },
+          { id: 'new-during-sync', title: 'Added during sync', priority: 'normal', done: false, updatedAt: now + 501 }
+        ]
+      }
+      releaseRequest?.()
+
+      const result = await pendingSync
+      expect(result.data.tasks.find(task => task.id === 'task-0')?.title).toBe('Edited during sync')
+      expect(result.data.tasks.some(task => task.id === 'new-during-sync')).toBe(true)
+      expect(appliedData).toEqual(result.data)
+      expect(saveDataSpy).toHaveBeenCalledWith(result.data)
+      expect(saveCursorSpy).toHaveBeenCalledWith('user-1', '11')
+      expect(saveSnapshotSpy).toHaveBeenCalledOnce()
+      const acknowledged = saveSnapshotSpy.mock.calls[0][1]
+      expect(acknowledged.tasks).toHaveLength(1)
+      expect(acknowledged.tasks[0].title).toBe(initial.tasks[0].title)
+      expect(acknowledged.tasks.some(task => task.id === 'new-during-sync')).toBe(false)
     } finally {
       vi.restoreAllMocks()
     }
