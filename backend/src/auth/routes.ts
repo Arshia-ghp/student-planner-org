@@ -425,6 +425,23 @@ export function registerAuthRoutes(
     const client = await pool.connect()
     try {
       await client.query('BEGIN')
+
+      // Account-level lock serializes refresh with logout-all and device revocation.
+      // Acquire it before locking the individual session row to keep one lock order.
+      const ownerResult = await client.query<{ user_id: string }>(
+        `SELECT u.id AS user_id
+         FROM auth_refresh_sessions s
+         JOIN app_users u ON u.id = s.user_id
+         WHERE s.token_hash = $1
+         FOR UPDATE OF u`,
+        [hashRefreshToken(parsed.data.refreshToken)]
+      )
+      const owner = ownerResult.rows[0]
+      if (!owner) {
+        await client.query('COMMIT')
+        return invalidRefresh(reply)
+      }
+
       const sessionResult = await client.query<{
         id: string
         user_id: string
@@ -615,6 +632,20 @@ export function registerAuthRoutes(
     const client = await pool.connect()
     try {
       await client.query('BEGIN')
+
+      // Match refresh/logout-all lock ordering: account first, then device/session rows.
+      const account = await client.query<{ id: string }>(
+        `SELECT id
+         FROM app_users
+         WHERE id = $1 AND status = 'active'
+         FOR UPDATE`,
+        [auth.userId]
+      )
+      if (!account.rows[0]) {
+        await client.query('ROLLBACK')
+        return invalidRefresh(reply)
+      }
+
       const revoked = await client.query(
         `UPDATE user_devices
          SET revoked_at = NOW()
@@ -644,18 +675,45 @@ export function registerAuthRoutes(
     }
   })
 
-  app.post('/v1/auth/logout-all', { preHandler: requireSession }, async request => {
+  app.post('/v1/auth/logout-all', { preHandler: requireSession }, async (request, reply) => {
     const auth = request.auth
-    if (!auth) return { ok: false, error: 'authentication_required' }
+    if (!auth) return invalidRefresh(reply)
 
-    await pool.query(
-      `UPDATE auth_refresh_sessions
-       SET revoked_at = NOW(), revoke_reason = 'logout_all'
-       WHERE user_id = $1 AND revoked_at IS NULL`,
-      [auth.userId]
-    )
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
 
-    return { ok: true }
+      // Refresh and device revocation acquire this same account lock first.
+      // The UPDATE therefore sees any replacement session created by a
+      // refresh that completed before logout-all acquired the lock.
+      const account = await client.query<{ id: string }>(
+        `SELECT id
+         FROM app_users
+         WHERE id = $1 AND status = 'active'
+         FOR UPDATE`,
+        [auth.userId]
+      )
+      if (!account.rows[0]) {
+        await client.query('ROLLBACK')
+        return invalidRefresh(reply)
+      }
+
+      await client.query(
+        `UPDATE auth_refresh_sessions
+         SET revoked_at = NOW(), revoke_reason = 'logout_all'
+         WHERE user_id = $1 AND revoked_at IS NULL`,
+        [auth.userId]
+      )
+
+      await client.query('COMMIT')
+      return { ok: true }
+    } catch {
+      await client.query('ROLLBACK').catch(() => undefined)
+      request.log.error('Logout-all transaction failed.')
+      return reply.code(503).send({ ok: false, error: 'service_unavailable' })
+    } finally {
+      client.release()
+    }
   })
 
   app.post('/v1/auth/logout', async (request, reply) => {
