@@ -9,6 +9,8 @@ import {
 } from './api'
 
 const PUSH_BATCH_SIZE = 100
+// Keep JSON under Fastify's 256 KiB body limit with margin for future headers/fields.
+const MAX_PUSH_BODY_BYTES = 220 * 1024
 const PULL_PAGE_SIZE = 500
 const MAX_PULL_PAGES_PER_RUN = 1000
 
@@ -229,9 +231,37 @@ export async function syncPlannerData(
   let cursorValue = validateCursor(savedCursor)
 
   const outbound = toOutboundChanges(localData, lastSyncedData)
+  const batches: CloudSyncChange[][] = []
+  let pendingBatch: CloudSyncChange[] = []
 
-  for (let offset = 0; offset < outbound.length; offset += PUSH_BATCH_SIZE) {
-    const batch = outbound.slice(offset, offset + PUSH_BATCH_SIZE)
+  const bodyBytes = (changes: CloudSyncChange[]) => new TextEncoder().encode(
+    JSON.stringify({
+      operationId: '00000000-0000-0000-0000-000000000000',
+      changes
+    })
+  ).byteLength
+
+  for (const change of outbound) {
+    const candidate = [...pendingBatch, change]
+    if (
+      candidate.length > PUSH_BATCH_SIZE ||
+      bodyBytes(candidate) > MAX_PUSH_BODY_BYTES
+    ) {
+      if (pendingBatch.length === 0) {
+        throw new Error('یک مورد برنامه از سقف اندازه مجاز درخواست Sync بزرگ‌تر است.')
+      }
+      batches.push(pendingBatch)
+      pendingBatch = [change]
+      if (bodyBytes(pendingBatch) > MAX_PUSH_BODY_BYTES) {
+        throw new Error('یک مورد برنامه از سقف اندازه مجاز درخواست Sync بزرگ‌تر است.')
+      }
+    } else {
+      pendingBatch = candidate
+    }
+  }
+  if (pendingBatch.length > 0) batches.push(pendingBatch)
+
+  for (const batch of batches) {
     const response = await pushWithIdempotentRetry(
       api,
       accessToken,

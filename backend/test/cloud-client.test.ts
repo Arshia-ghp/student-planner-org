@@ -417,6 +417,64 @@ describe('resumable planner sync client', () => {
     expect(result.cursor).toBe('5')
   })
 
+  it('splits batches by the actual JSON byte budget as well as the record count', async () => {
+    const local = sampleData(50)
+    local.tasks = local.tasks.map(task => ({
+      ...task,
+      notes: 'x'.repeat(5000)
+    }))
+    const batchSizes: number[] = []
+    const bodySizes: number[] = []
+    const pushedIds: string[] = []
+    let cursor = 0
+
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith('/v1/sync/push')) {
+        const rawBody = String(init?.body)
+        const body = JSON.parse(rawBody)
+        batchSizes.push(body.changes.length)
+        bodySizes.push(new TextEncoder().encode(rawBody).byteLength)
+        pushedIds.push(...body.changes.map((change: { recordId: string }) => change.recordId))
+        cursor += body.changes.length
+        return jsonResponse({
+          ok: true,
+          duplicate: false,
+          acceptedCount: body.changes.length,
+          ignoredCount: 0,
+          cursor: String(cursor),
+          results: body.changes.map((change: { entityType: string; recordId: string; payload: unknown }) => ({
+            ...change,
+            status: 'accepted',
+            serverVersion: '1'
+          }))
+        })
+      }
+
+      return jsonResponse({
+        ok: true,
+        changes: [],
+        nextCursor: String(cursor),
+        hasMore: false
+      })
+    }
+
+    const result = await syncPlannerData(
+      new NavaNoteApi('https://api.example.test', fetcher),
+      'access-token',
+      local,
+      '0'
+    )
+
+    expect(batchSizes.length).toBeGreaterThan(1)
+    expect(batchSizes.every(size => size <= 100)).toBe(true)
+    expect(bodySizes.every(size => size <= 220 * 1024)).toBe(true)
+    expect(pushedIds).toHaveLength(50)
+    expect(new Set(pushedIds).size).toBe(50)
+    expect(result.sent).toBe(50)
+    expect(result.data.tasks).toHaveLength(50)
+  })
+
   it('splits more than 100 records into bounded server batches', async () => {
     const local = sampleData(205)
     const batchSizes: number[] = []
