@@ -183,17 +183,20 @@ describe('incremental planner sync', () => {
   it('pushes and pulls task, class and deadline records using a numeric-safe cursor', async () => {
     const user = await login(phoneA)
     const now = Date.now()
+    const legacyClass = classEvent('class-blue-legacy', now + 2)
+    legacyClass.payload.color = 'blue'
     const response = await push(user.accessToken, [
       task('task-1', now),
       classEvent('class-1', now + 1),
-      deadline('deadline-1', now + 2)
+      legacyClass,
+      deadline('deadline-1', now + 3)
     ])
 
     expect(response.statusCode).toBe(200)
     expect(response.json()).toMatchObject({
       ok: true,
       duplicate: false,
-      acceptedCount: 3,
+      acceptedCount: 4,
       ignoredCount: 0
     })
     expect(typeof response.json().cursor).toBe('string')
@@ -204,9 +207,10 @@ describe('incremental planner sync', () => {
       headers: authHeader(user.accessToken)
     })
     expect(pull.statusCode).toBe(200)
-    expect(pull.json().changes).toHaveLength(3)
+    expect(pull.json().changes).toHaveLength(4)
     expect(pull.json().changes.map((change: { entityType: string }) => change.entityType))
-      .toEqual(['task', 'class', 'deadline'])
+      .toEqual(['task', 'class', 'class', 'deadline'])
+    expect(pull.json().changes.find((change: { recordId: string }) => change.recordId === 'class-blue-legacy').payload.color).toBe('blue')
     expect(pull.json().changes[0].payload.title).toBe('Read digital logic chapter')
     expect(pull.json().hasMore).toBe(false)
   })

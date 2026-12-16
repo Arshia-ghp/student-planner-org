@@ -37,12 +37,17 @@ const taskPayload = commonPayload.extend({
   notes: z.string().max(5000).optional()
 }).strict()
 
+const classColorSchema = z.union([
+  z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  z.enum(['blue', 'green', 'red', 'purple', 'orange', 'teal', 'violet', 'indigo', 'emerald', 'rose'])
+])
+
 const classPayload = commonPayload.extend({
   title: z.string().trim().min(1).max(300),
   day: z.number().int().min(0).max(6),
   start: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   end: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  color: classColorSchema,
   location: z.string().max(300).optional(),
   notes: z.string().max(5000).optional()
 }).strict()
