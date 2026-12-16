@@ -86,7 +86,7 @@ function authHeader(accessToken: string) {
 
 async function push(
   accessToken: string,
-  changes: Array<{ entityType: 'task' | 'class' | 'deadline'; recordId: string; payload: Record<string, unknown> }>,
+  changes: Array<{ entityType: 'task' | 'class' | 'deadline'; recordId: string; payload: Record<string, unknown>; resolution?: { strategy: 'keep_local'; expectedServerVersion: string } }>,
   operationId = randomUUID()
 ) {
   return app.inject({
@@ -253,7 +253,7 @@ describe('incremental planner sync', () => {
     expect(pull.json().changes).toHaveLength(1)
   })
 
-  it('ignores stale updates and reports a conflict for different content at the same timestamp', async () => {
+  it('returns a conflict instead of silently discarding a stale local edit', async () => {
     const user = await login(phoneA)
     const timestamp = Date.now()
     const first = await push(user.accessToken, [task('task-conflict', timestamp)])
@@ -263,12 +263,17 @@ describe('incremental planner sync', () => {
       user.accessToken,
       [task('task-conflict', timestamp - 1, { title: 'Stale update' })]
     )
-    expect(stale.statusCode).toBe(200)
+    expect(stale.statusCode).toBe(409)
     expect(stale.json()).toMatchObject({
-      acceptedCount: 0,
-      ignoredCount: 1,
-      cursor: null,
-      results: [{ entityType: 'task', recordId: 'task-conflict', status: 'ignored', serverVersion: '1', payload: { title: 'Read digital logic chapter' } }]
+      ok: false,
+      error: 'record_conflict',
+      entityType: 'task',
+      recordId: 'task-conflict',
+      current: {
+        payload: { title: 'Read digital logic chapter' },
+        serverVersion: '1'
+      },
+      incoming: { title: 'Stale update' }
     })
 
     const tie = await push(
@@ -289,6 +294,64 @@ describe('incremental planner sync', () => {
     )
     expect(stored.rows[0].payload.title).toBe('Read digital logic chapter')
     expect(stored.rows[0].server_version).toBe('1')
+  })
+
+  it('accepts an explicit keep-local choice only for the server version the user reviewed', async () => {
+    const user = await login(phoneA)
+    const timestamp = Date.now()
+    const first = await push(user.accessToken, [task('task-resolve', timestamp)])
+    expect(first.statusCode).toBe(200)
+
+    const conflict = await push(
+      user.accessToken,
+      [task('task-resolve', timestamp - 1, { title: 'Local version chosen by user' })]
+    )
+    expect(conflict.statusCode).toBe(409)
+    const expectedVersion = conflict.json().current.serverVersion as string
+
+    const resolved = await push(user.accessToken, [{
+      ...task('task-resolve', timestamp - 1, { title: 'Local version chosen by user' }),
+      resolution: {
+        strategy: 'keep_local',
+        expectedServerVersion: expectedVersion
+      }
+    }])
+    expect(resolved.statusCode).toBe(200)
+    expect(resolved.json()).toMatchObject({
+      acceptedCount: 1,
+      results: [{
+        entityType: 'task',
+        recordId: 'task-resolve',
+        status: 'accepted',
+        serverVersion: '2',
+        payload: { title: 'Local version chosen by user' }
+      }]
+    })
+    expect(resolved.json().results[0].payload.updatedAt).toBeGreaterThan(timestamp)
+
+    const staleResolution = await push(user.accessToken, [{
+      ...task('task-resolve', timestamp - 1, { title: 'Old local choice' }),
+      resolution: {
+        strategy: 'keep_local',
+        expectedServerVersion: expectedVersion
+      }
+    }])
+    expect(staleResolution.statusCode).toBe(409)
+    expect(staleResolution.json()).toMatchObject({
+      error: 'record_conflict',
+      current: {
+        payload: { title: 'Local version chosen by user' },
+        serverVersion: '2'
+      }
+    })
+
+    const stored = await pool.query(
+      `SELECT payload, server_version
+       FROM planner_records
+       WHERE entity_type = 'task' AND record_id = 'task-resolve'`
+    )
+    expect(stored.rows[0].payload.title).toBe('Local version chosen by user')
+    expect(stored.rows[0].server_version).toBe('2')
   })
 
   it('preserves deletion tombstones in the pull stream', async () => {
