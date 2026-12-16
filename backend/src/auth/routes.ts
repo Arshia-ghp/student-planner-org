@@ -661,22 +661,40 @@ export function registerAuthRoutes(
       return invalidRefresh(reply)
     }
 
-    // Revoke the entire refresh-token family, not only the presented row.
-    // If refresh rotated this token just before logout acquired its row lock,
-    // the presented token is already revoked but its replacement must be too.
-    await pool.query(
-      `WITH target_family AS (
-         SELECT family_id
+    // Serialize logout with refresh on the original session row. Read the
+    // family in one statement, then revoke it in a second statement so a
+    // replacement committed while this SELECT waited is visible at
+    // READ COMMITTED isolation.
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const target = await client.query<{ family_id: string }>(
+        `SELECT family_id
          FROM auth_refresh_sessions
          WHERE token_hash = $1
-       )
-       UPDATE auth_refresh_sessions AS session
-       SET revoked_at = COALESCE(session.revoked_at, NOW()),
-           revoke_reason = COALESCE(session.revoke_reason, 'logout')
-       WHERE session.family_id IN (SELECT family_id FROM target_family)
-         AND session.revoked_at IS NULL`,
-      [hashRefreshToken(parsed.data.refreshToken)]
-    )
+         FOR UPDATE`,
+        [hashRefreshToken(parsed.data.refreshToken)]
+      )
+
+      const familyId = target.rows[0]?.family_id
+      if (familyId) {
+        await client.query(
+          `UPDATE auth_refresh_sessions
+           SET revoked_at = COALESCE(revoked_at, NOW()),
+               revoke_reason = COALESCE(revoke_reason, 'logout')
+           WHERE family_id = $1 AND revoked_at IS NULL`,
+          [familyId]
+        )
+      }
+
+      await client.query('COMMIT')
+    } catch {
+      await client.query('ROLLBACK').catch(() => undefined)
+      request.log.error('Logout transaction failed.')
+      return reply.code(503).send({ ok: false, error: 'service_unavailable' })
+    } finally {
+      client.release()
+    }
 
     return reply.code(200).send({ ok: true })
   })

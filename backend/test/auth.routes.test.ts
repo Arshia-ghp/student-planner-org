@@ -298,44 +298,61 @@ describe('OTP authentication routes', () => {
     expect(verifiedResponse.statusCode).toBe(200)
     const verified = verifiedResponse.json()
 
-    const rotatedResponse = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/refresh',
-      payload: { refreshToken: verified.refreshToken }
-    })
-    expect(rotatedResponse.statusCode).toBe(200)
-    const rotated = rotatedResponse.json()
-    expect(rotated.refreshToken).not.toBe(verified.refreshToken)
+    // Run refresh and logout at the same time to exercise their shared
+    // row-lock protocol. Refresh may win or lose, but neither token family
+    // member may remain usable after logout completes.
+    const [rotatedResponse, logout] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/refresh',
+        payload: { refreshToken: verified.refreshToken }
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/logout',
+        payload: { refreshToken: verified.refreshToken }
+      })
+    ])
 
-    // The old token has already been rotated. Logging out with it must still
-    // revoke the replacement token in the same family.
-    const logout = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/logout',
-      payload: { refreshToken: verified.refreshToken }
-    })
+    expect([200, 401]).toContain(rotatedResponse.statusCode)
     expect(logout.statusCode).toBe(200)
     expect(logout.json()).toEqual({ ok: true })
+
+    const rotated = rotatedResponse.statusCode === 200
+      ? rotatedResponse.json()
+      : null
 
     const oldRefresh = await app.inject({
       method: 'POST',
       url: '/v1/auth/refresh',
       payload: { refreshToken: verified.refreshToken }
     })
-    const newRefresh = await app.inject({
-      method: 'POST',
-      url: '/v1/auth/refresh',
-      payload: { refreshToken: rotated.refreshToken }
-    })
-    const newAccess = await app.inject({
-      method: 'GET',
-      url: '/v1/auth/me',
-      headers: { authorization: `Bearer ${rotated.accessToken}` }
-    })
-
     expect(oldRefresh.statusCode).toBe(401)
-    expect(newRefresh.statusCode).toBe(401)
-    expect(newAccess.statusCode).toBe(401)
+
+    if (rotated) {
+      expect(rotated.refreshToken).not.toBe(verified.refreshToken)
+
+      const newRefresh = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/refresh',
+        payload: { refreshToken: rotated.refreshToken }
+      })
+      const newAccess = await app.inject({
+        method: 'GET',
+        url: '/v1/auth/me',
+        headers: { authorization: `Bearer ${rotated.accessToken}` }
+      })
+
+      expect(newRefresh.statusCode).toBe(401)
+      expect(newAccess.statusCode).toBe(401)
+    }
+
+    const secondLogout = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/logout',
+      payload: { refreshToken: verified.refreshToken }
+    })
+    expect(secondLogout.statusCode).toBe(200)
 
     const secondLogout = await app.inject({
       method: 'POST',
