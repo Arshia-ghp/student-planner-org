@@ -98,6 +98,35 @@ function isAndroid(): boolean {
   return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
 }
 
+/**
+ * A cached access token can still be revoked server-side before its expiry.
+ * Validate it once when restoring the UI; on 401, rotate the refresh token and
+ * verify the replacement. Network failures preserve the offline local account.
+ */
+async function getValidatedAccessToken(api: NavaNoteApi): Promise<string> {
+  let token = await navanoteSessionStore.getFreshAccessToken(api)
+
+  try {
+    await api.me(token)
+    return token
+  } catch (error) {
+    if (!(error instanceof NavaNoteApiError) || error.status !== 401) throw error
+  }
+
+  token = await navanoteSessionStore.getFreshAccessToken(api, 0, true)
+
+  try {
+    await api.me(token)
+    return token
+  } catch (error) {
+    if (error instanceof NavaNoteApiError && error.status === 401) {
+      await navanoteSessionStore.clear()
+      throw new SessionStoreError('نشست حساب در سرور باطل شده است؛ دوباره با شماره موبایل وارد شو.')
+    }
+    throw error
+  }
+}
+
 export default function CloudAccountPanel({
   data,
   onDataChange,
@@ -162,7 +191,7 @@ export default function CloudAccountPanel({
         onSessionChange(completed)
 
         try {
-          await navanoteSessionStore.getFreshAccessToken(api)
+          await getValidatedAccessToken(api)
           const latest = await navanoteSessionStore.load()
           if (active) publishSession(latest)
         } catch (error) {
@@ -260,9 +289,20 @@ export default function CloudAccountPanel({
 
   async function getAccessToken(): Promise<string> {
     if (!api) throw new Error('سرور NavaNote هنوز پیکربندی نشده است.')
-    const token = await navanoteSessionStore.getFreshAccessToken(api)
-    publishSession(await navanoteSessionStore.load())
-    return token
+    try {
+      const token = await getValidatedAccessToken(api)
+      publishSession(await navanoteSessionStore.load())
+      return token
+    } catch (error) {
+      const latest = await navanoteSessionStore.load().catch(() => null)
+      if (!latest) {
+        publishSession(null)
+        setBootstrapComplete(false)
+        setBootstrapReady(true)
+        onSessionChange(false)
+      }
+      throw error
+    }
   }
 
   async function loadDevices() {
@@ -310,18 +350,38 @@ export default function CloudAccountPanel({
       : 'در حال همگام‌سازی با فضای ابری NavaNote…')
 
     try {
-      const token = await navanoteSessionStore.getFreshAccessToken(api)
-      const latestSession = await navanoteSessionStore.load()
+      let token = await navanoteSessionStore.getFreshAccessToken(api)
+      let latestSession = await navanoteSessionStore.load()
       if (!latestSession || latestSession.user.id !== session.user.id) {
         throw new SessionStoreError('نشست حساب در این فاصله تغییر کرده است؛ دوباره وارد شو.')
       }
 
-      const result = await syncPlannerDataAndPersist(
-        api,
-        latestSession.user.id,
-        token,
-        dataRef.current
-      )
+      let result
+      try {
+        result = await syncPlannerDataAndPersist(
+          api,
+          latestSession.user.id,
+          token,
+          dataRef.current
+        )
+      } catch (error) {
+        // A token can be revoked between refresh and a protected Sync request.
+        // Rotate once and replay the idempotent local batch safely.
+        if (!(error instanceof NavaNoteApiError) || error.status !== 401) throw error
+
+        token = await navanoteSessionStore.getFreshAccessToken(api, 0, true)
+        latestSession = await navanoteSessionStore.load()
+        if (!latestSession || latestSession.user.id !== session.user.id) {
+          throw new SessionStoreError('نشست حساب در این فاصله تغییر کرده است؛ دوباره وارد شو.')
+        }
+
+        result = await syncPlannerDataAndPersist(
+          api,
+          latestSession.user.id,
+          token,
+          dataRef.current
+        )
+      }
 
       // Preserve local edits made while the network request was in flight.
       const latestLocalData = dataRef.current
@@ -347,6 +407,11 @@ export default function CloudAccountPanel({
       setSyncMessage(errorMessage(error))
       const latest = await navanoteSessionStore.load().catch(() => null)
       publishSession(latest)
+      if (!latest) {
+        setBootstrapComplete(false)
+        setBootstrapReady(true)
+        onSessionChange(false)
+      }
     } finally {
       syncInFlight.current = false
       setSyncBusy(false)

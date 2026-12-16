@@ -120,6 +120,25 @@ describe('NavaNote secure session store', () => {
     expect(saved?.refreshToken).toBe(refreshed.refreshToken)
   })
 
+  it('force-rotates a still-unexpired token after an authenticated API request returns 401', async () => {
+    const store = new NavaNoteSessionStore()
+    const current = createAuthSession(login)
+    expect(current.accessExpiresAt).toBeGreaterThan(Date.now() + 60_000)
+    await store.save(current)
+
+    const refresh = vi.fn().mockResolvedValue(refreshed)
+    const api = { refresh } as unknown as NavaNoteApi
+
+    await expect(store.getFreshAccessToken(api, 60_000, true))
+      .resolves.toBe(refreshed.accessToken)
+    expect(refresh).toHaveBeenCalledOnce()
+    expect(refresh).toHaveBeenCalledWith(current.refreshToken)
+
+    const saved = await store.load()
+    expect(saved?.accessToken).toBe(refreshed.accessToken)
+    expect(saved?.refreshToken).toBe(refreshed.refreshToken)
+  })
+
   it('clears only an invalid session after a 401 and preserves it on network failure', async () => {
     const store = new NavaNoteSessionStore()
     const expired = {

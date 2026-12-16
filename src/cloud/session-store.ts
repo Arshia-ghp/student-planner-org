@@ -235,13 +235,14 @@ export class NavaNoteSessionStore {
 
   async getFreshAccessToken(
     api: NavaNoteApi,
-    refreshSkewMs = 60_000
+    refreshSkewMs = 60_000,
+    forceRefresh = false
   ): Promise<string> {
     // Refresh tokens are one-time rotating credentials. A single-flight guard
     // prevents concurrent API calls from replaying the same old refresh token.
     if (this.refreshInFlight) return this.refreshInFlight
 
-    const operation = this.refreshIfNeeded(api, refreshSkewMs)
+    const operation = this.refreshIfNeeded(api, refreshSkewMs, forceRefresh)
     this.refreshInFlight = operation
 
     try {
@@ -255,14 +256,15 @@ export class NavaNoteSessionStore {
 
   private async refreshIfNeeded(
     api: NavaNoteApi,
-    refreshSkewMs: number
+    refreshSkewMs: number,
+    forceRefresh: boolean
   ): Promise<string> {
     const current = await this.load()
     if (!current) {
       throw new SessionStoreError('برای ادامه ابتدا وارد حساب NavaNote شو.')
     }
 
-    if (current.accessExpiresAt > Date.now() + refreshSkewMs) {
+    if (!forceRefresh && current.accessExpiresAt > Date.now() + refreshSkewMs) {
       return current.accessToken
     }
 
