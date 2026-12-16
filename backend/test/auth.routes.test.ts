@@ -95,6 +95,37 @@ afterAll(async () => {
   await pool.end()
 })
 
+async function loginAdditionalDevice() {
+  await pool.query(
+    `UPDATE auth_otp_challenges
+     SET resend_after = NOW() - INTERVAL '1 second'
+     WHERE phone_e164 = $1 AND purpose = 'signup_login'`,
+    ['+98' + phone.slice(1)]
+  )
+
+  const requestResponse = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/otp/request',
+    payload: { phone }
+  })
+  expect(requestResponse.statusCode).toBe(200)
+
+  const code = deliveredCodes[deliveredCodes.length - 1]
+  const verifyResponse = await app.inject({
+    method: 'POST',
+    url: '/v1/auth/otp/verify',
+    payload: {
+      phone,
+      code,
+      deviceKey: 'device_second_test_key_123456',
+      platform: 'android',
+      displayName: 'Second test device'
+    }
+  })
+  expect(verifyResponse.statusCode).toBe(200)
+  return verifyResponse.json()
+}
+
 describe('OTP authentication routes', () => {
   it('requests OTP, verifies a Persian-digit code, creates a device and rotates refresh tokens', async () => {
     const requestResponse = await app.inject({
@@ -428,6 +459,142 @@ describe('OTP authentication routes', () => {
       headers: { authorization: `Bearer ${verified.accessToken}` }
     })
     expect(meAfterLogout.statusCode).toBe(401)
+  })
+
+  it('serializes logout-all with a concurrent refresh on another device', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    const firstResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'web'
+      }
+    })
+    expect(firstResponse.statusCode).toBe(200)
+    const first = firstResponse.json()
+    const second = await loginAdditionalDevice()
+
+    const [refreshResponse, logoutAll] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/refresh',
+        payload: { refreshToken: second.refreshToken }
+      }),
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/logout-all',
+        headers: { authorization: `Bearer ${first.accessToken}` }
+      })
+    ])
+
+    expect([200, 401]).toContain(refreshResponse.statusCode)
+    expect(logoutAll.statusCode).toBe(200)
+
+    const activeSessions = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM auth_refresh_sessions
+       WHERE user_id = $1 AND revoked_at IS NULL`,
+      [first.user.id]
+    )
+    expect(activeSessions.rows[0].count).toBe(0)
+
+    const firstAccess = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${first.accessToken}` }
+    })
+    expect(firstAccess.statusCode).toBe(401)
+
+    if (refreshResponse.statusCode === 200) {
+      const rotated = refreshResponse.json()
+      const replay = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/refresh',
+        payload: { refreshToken: rotated.refreshToken }
+      })
+      const newAccess = await app.inject({
+        method: 'GET',
+        url: '/v1/auth/me',
+        headers: { authorization: `Bearer ${rotated.accessToken}` }
+      })
+      expect(replay.statusCode).toBe(401)
+      expect(newAccess.statusCode).toBe(401)
+    }
+  })
+
+  it('serializes device revocation with a concurrent refresh on that device', async () => {
+    await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/request',
+      payload: { phone }
+    })
+    const firstResponse = await app.inject({
+      method: 'POST',
+      url: '/v1/auth/otp/verify',
+      payload: {
+        phone,
+        code: deliveredCodes[0],
+        deviceKey,
+        platform: 'web'
+      }
+    })
+    expect(firstResponse.statusCode).toBe(200)
+    const first = firstResponse.json()
+    const second = await loginAdditionalDevice()
+
+    const [refreshResponse, revokeResponse] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: '/v1/auth/refresh',
+        payload: { refreshToken: second.refreshToken }
+      }),
+      app.inject({
+        method: 'DELETE',
+        url: `/v1/auth/devices/${second.device.id}`,
+        headers: { authorization: `Bearer ${first.accessToken}` }
+      })
+    ])
+
+    expect([200, 401]).toContain(refreshResponse.statusCode)
+    expect(revokeResponse.statusCode).toBe(200)
+
+    const activeDeviceSessions = await pool.query(
+      `SELECT COUNT(*)::int AS count
+       FROM auth_refresh_sessions
+       WHERE device_id = $1 AND revoked_at IS NULL`,
+      [second.device.id]
+    )
+    expect(activeDeviceSessions.rows[0].count).toBe(0)
+
+    const firstAccess = await app.inject({
+      method: 'GET',
+      url: '/v1/auth/me',
+      headers: { authorization: `Bearer ${first.accessToken}` }
+    })
+    expect(firstAccess.statusCode).toBe(200)
+
+    if (refreshResponse.statusCode === 200) {
+      const rotated = refreshResponse.json()
+      const replay = await app.inject({
+        method: 'POST',
+        url: '/v1/auth/refresh',
+        payload: { refreshToken: rotated.refreshToken }
+      })
+      const newAccess = await app.inject({
+        method: 'GET',
+        url: '/v1/auth/me',
+        headers: { authorization: `Bearer ${rotated.accessToken}` }
+      })
+      expect(replay.statusCode).toBe(401)
+      expect(newAccess.statusCode).toBe(401)
+    }
   })
 
   it('enforces the 90-day absolute refresh-family lifetime', async () => {
