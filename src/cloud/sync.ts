@@ -112,9 +112,30 @@ function toOutboundChanges(
 ): CloudSyncChange[] {
   const changes: CloudSyncChange[] = []
 
-  const changed = <T extends { id: string }>(current: T[], previous: T[]) => {
+  const changed = <T extends { id: string; updatedAt: number; deleted?: boolean }>(
+    current: T[],
+    previous: T[]
+  ): T[] => {
+    const currentById = new Map(current.map(item => [item.id, item]))
     const previousById = new Map(previous.map(item => [item.id, stableSerialize(item)]))
-    return current.filter(item => previousById.get(item.id) !== stableSerialize(item))
+    const updated = current.filter(item =>
+      previousById.get(item.id) !== stableSerialize(item)
+    )
+
+    // A record can be physically absent after importing/replacing a backup.
+    // Convert that absence into a tombstone so it is removed on every device.
+    const removed = previous
+      .filter(item => !currentById.has(item.id))
+      .map(item => item.deleted
+        ? item
+        : {
+            ...item,
+            deleted: true,
+            updatedAt: Math.max(Date.now(), item.updatedAt + 1)
+          } as T
+      )
+
+    return [...updated, ...removed]
   }
 
   for (const payload of changed(data.tasks, lastSyncedData?.tasks ?? [])) {
