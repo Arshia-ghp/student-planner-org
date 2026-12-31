@@ -1,0 +1,111 @@
+package com.arshia.planner;
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
+import android.appwidget.AppWidgetProvider;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.view.View;
+import android.widget.RemoteViews;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
+    static final String PREFS = "navanote_widget";
+    static final String ACTION_TOGGLE = "com.arshia.planner.widget.TOGGLE_TASK";
+    static final String EXTRA_TASK_ID = "task_id";
+    @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+        for (int id : ids) updateWidget(context, manager, id);
+    }
+    @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
+        updateWidget(context, manager, id);
+    }
+    static void updateAll(Context context) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(context, NavaNoteTaskWidgetProvider.class));
+        for (int id : ids) updateWidget(context, manager, id);
+    }
+    static void updateWidget(Context context, AppWidgetManager manager, int widgetId) {
+        JSONArray source;
+        try { source = new JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tasks", "[]")); }
+        catch (Exception error) { source = new JSONArray(); }
+        List<JSONObject> pending = new ArrayList<>();
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject task = source.optJSONObject(i);
+            if (task != null && !task.optBoolean("done", false) && !task.optBoolean("deleted", false)) pending.add(task);
+        }
+        Collections.sort(pending, new Comparator<JSONObject>() {
+            @Override public int compare(JSONObject a, JSONObject b) {
+                int p = priority(a.optString("priority")) - priority(b.optString("priority"));
+                return p != 0 ? p : Long.compare(due(a), due(b));
+            }
+        });
+        Bundle options = manager.getAppWidgetOptions(widgetId);
+        int height = options == null ? 180 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180);
+        int width = options == null ? 250 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);
+        int maxRows = height < 110 ? 1 : height < 150 ? 2 : height < 205 ? 3 : height < 270 ? 5 : 7;
+        if (width < 150) maxRows = Math.min(maxRows, 2);
+        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_tasks);
+        views.setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending_count, pending.size()));
+        views.removeAllViews(R.id.widget_task_list);
+        int visible = Math.min(maxRows, pending.size());
+        for (int i = 0; i < visible; i++) {
+            JSONObject task = pending.get(i);
+            String taskId = task.optString("id", "");
+            RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_task_row);
+            row.setTextViewText(R.id.widget_task_title, task.optString("title", "وظیفه بدون عنوان"));
+            String meta = task.optString("dueDisplay", "");
+            if (meta.isEmpty()) meta = task.optString("due", "");
+            if (meta.isEmpty()) meta = priorityLabel(task.optString("priority"));
+            row.setTextViewText(R.id.widget_task_meta, meta);
+            row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() ? View.GONE : View.VISIBLE);
+            row.setBoolean(R.id.widget_task_check, "setChecked", false);
+            Intent toggle = new Intent(context, NavaNoteWidgetActionReceiver.class);
+            toggle.setAction(ACTION_TOGGLE);
+            toggle.putExtra(EXTRA_TASK_ID, taskId);
+            toggle.setData(android.net.Uri.parse("navanote://widget/task/" + android.net.Uri.encode(taskId)));
+            PendingIntent action = PendingIntent.getBroadcast(context, (widgetId * 31) + i, toggle,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            row.setOnClickPendingIntent(R.id.widget_task_check, action);
+            views.addView(R.id.widget_task_list, row);
+        }
+        if (pending.isEmpty()) {
+            views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
+            views.setTextViewText(R.id.widget_empty, "همه کارها انجام شده‌اند");
+        } else views.setViewVisibility(R.id.widget_empty, View.GONE);
+        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent open = PendingIntent.getActivity(context, widgetId + 70000, launch,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            views.setOnClickPendingIntent(R.id.widget_header, open);
+            views.setOnClickPendingIntent(R.id.widget_footer, open);
+        }
+        manager.updateAppWidget(widgetId, views);
+    }
+    private static int priority(String value) {
+        if ("urgent".equals(value)) return 0;
+        if ("important".equals(value)) return 1;
+        return 2;
+    }
+    private static String priorityLabel(String value) {
+        if ("urgent".equals(value)) return "فوری";
+        if ("important".equals(value)) return "مهم";
+        return "عادی";
+    }
+    private static long due(JSONObject task) {
+        Object value = task.opt("dueAt");
+        if (value instanceof Number) return ((Number) value).longValue();
+        if (value instanceof String) {
+            String text = (String) value;
+            try { return Long.parseLong(text); } catch (Exception ignored) {}
+            try { return java.time.Instant.parse(text).toEpochMilli(); } catch (Exception ignored) {}
+        }
+        return Long.MAX_VALUE;
+    }
+}
