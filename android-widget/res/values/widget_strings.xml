@@ -2,4 +2,5 @@
 <resources>
  <string name="navanote_widget_label">وظایف NavaNote</string>
  <string name="widget_pending_count">%1$d کار باقی‌مانده</string>
+ <string name="navanote_widget_description">وظایف باز را ببین و بدون باز کردن برنامه انجام‌شدنشان را علامت بزن.</string>
 </resources>
