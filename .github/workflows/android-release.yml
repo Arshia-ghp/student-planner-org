@@ -3,6 +3,7 @@ name: Build NavaNote Signed Android Release
 on:
   workflow_dispatch:
   push:
+    branches: [feature/android-task-widgets]
     tags:
       - 'v*'
 
