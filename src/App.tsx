@@ -130,7 +130,18 @@ export default function App() {
   useEffect(()=>{
     let active=true
     void saveData(data).then(async()=>{
-      try { await syncNativeTaskWidgets(data) } catch(error) { console.warn('NavaNote widget refresh failed:', error) }
+      try {
+        const widgetData = {
+          ...data,
+          tasks: data.tasks.map(task => ({
+            ...task,
+            dueDisplay: task.due
+              ? `${formatDate(task.due)} · ${formatPersianTime(task.dueTime || '23:59')}`
+              : ''
+          }))
+        }
+        await syncNativeTaskWidgets(widgetData)
+      } catch(error) { console.warn('NavaNote widget refresh failed:', error) }
       if(active){setStorageStatus(getStorageStatus());setStorageError('')}
     }).catch(error=>{
       if(active){
