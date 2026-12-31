@@ -2,4 +2,4 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
  android:minWidth="110dp" android:minHeight="110dp" android:minResizeWidth="110dp" android:minResizeHeight="80dp"
  android:updatePeriodMillis="0" android:initialLayout="@layout/widget_navanote_tasks"
- android:previewLayout="@layout/widget_navanote_tasks" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"/>
+ android:previewLayout="@layout/widget_navanote_tasks" android:previewImage="@mipmap/ic_launcher" android:description="@string/navanote_widget_description" android:resizeMode="horizontal|vertical" android:widgetCategory="home_screen"/>
