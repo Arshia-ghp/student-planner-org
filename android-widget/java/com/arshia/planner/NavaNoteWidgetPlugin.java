@@ -22,7 +22,7 @@ public class NavaNoteWidgetPlugin extends Plugin {
             getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("tasks", tasks.toString()).apply();
             NavaNoteTaskWidgetProvider.updateAll(getContext());
             call.resolve(new JSObject());
-        } catch (Exception error) { call.reject("Could not update NavaNote widgets", error); }
+        } catch (Exception error) { call.reject("Could not update NavaNote widgets", null, error); }
     }
     @PluginMethod public void getPendingActions(PluginCall call) {
         SharedPreferences prefs = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -46,6 +46,6 @@ public class NavaNoteWidgetPlugin extends Plugin {
             }
             prefs.edit().putString("actions", remaining.toString()).apply();
             call.resolve(new JSObject());
-        } catch (Exception error) { call.reject("Could not acknowledge widget actions", error); }
+        } catch (Exception error) { call.reject("Could not acknowledge widget actions", null, error); }
     }
 }
