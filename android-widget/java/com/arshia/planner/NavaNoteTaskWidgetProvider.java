@@ -68,20 +68,31 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
             if (meta.isEmpty()) meta = priorityLabel(task.optString("priority"));
             row.setTextViewText(R.id.widget_task_meta, meta);
             row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() || width < 150 ? View.GONE : View.VISIBLE);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // CheckBox is supported by RemoteViews from Android 12 (API 31).
+
+            boolean modernCheckbox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+            if (modernCheckbox) {
                 row.setCompoundButtonChecked(R.id.widget_task_check, false);
             } else {
-                // Older Android versions use a standard TextView action target.
                 row.setTextViewText(R.id.widget_task_check, "○");
             }
+
             Intent toggle = new Intent(context, NavaNoteWidgetActionReceiver.class);
             toggle.setAction(ACTION_TOGGLE);
             toggle.putExtra(EXTRA_TASK_ID, taskId);
             toggle.setData(android.net.Uri.parse("navanote://widget/task/" + android.net.Uri.encode(taskId)));
-            PendingIntent action = PendingIntent.getBroadcast(context, (widgetId * 31) + i, toggle,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            row.setOnClickPendingIntent(R.id.widget_task_check, action);
+            int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (modernCheckbox ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE);
+            PendingIntent action = PendingIntent.getBroadcast(context, (widgetId * 31) + i, toggle, pendingIntentFlags);
+            if (modernCheckbox) {
+                // Android 12+: pass the actual checked state instead of guessing a toggle.
+                row.setOnCheckedChangeResponse(
+                    R.id.widget_task_check,
+                    RemoteViews.RemoteResponse.fromPendingIntent(action)
+                );
+            } else {
+                // Android 11 and older: a TextView is a RemoteViews-compatible tap target.
+                row.setOnClickPendingIntent(R.id.widget_task_check, action);
+            }
             views.addView(R.id.widget_task_list, row);
         }
         if (pending.isEmpty()) {
