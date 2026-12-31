@@ -52,13 +52,16 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
         if (width < 150) maxRows = Math.min(maxRows, 1);
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_tasks);
         views.setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending_count, pending.size()));
+        views.setContentDescription(R.id.widget_header, "وظایف NavaNote، " + pending.size() + " کار باقی‌مانده");
         views.removeAllViews(R.id.widget_task_list);
         int visible = Math.min(maxRows, pending.size());
         for (int i = 0; i < visible; i++) {
             JSONObject task = pending.get(i);
             String taskId = task.optString("id", "");
             RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_task_row);
-            row.setTextViewText(R.id.widget_task_title, task.optString("title", "وظیفه بدون عنوان"));
+            String taskTitle = task.optString("title", "وظیفه بدون عنوان");
+            row.setTextViewText(R.id.widget_task_title, taskTitle);
+            row.setContentDescription(R.id.widget_task_check, "علامت‌زدن وظیفه " + taskTitle + " به‌عنوان انجام‌شده");
             String meta = task.optString("dueDisplay", "");
             if (meta.isEmpty()) meta = task.optString("due", "");
             if (meta.isEmpty()) meta = priorityLabel(task.optString("priority"));
