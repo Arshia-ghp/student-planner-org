@@ -104,13 +104,13 @@ if (!mainActivityPath) throw new Error('MainActivity.java پیدا نشد؛ ثب
 let mainActivity = fs.readFileSync(mainActivityPath, 'utf8')
 if (!mainActivity.includes('NavaNoteWidgetPlugin.class')) {
   if (!mainActivity.includes('import android.os.Bundle;')) {
-    mainActivity = mainActivity.replace(/^(package .*?;\s*)/m, '$1\\nimport android.os.Bundle;\\n')
+    mainActivity = mainActivity.replace(/^(package .*?;\s*)/m, '$1\nimport android.os.Bundle;\n')
   }
-  const packageName = /^package\\s+([\\w.]+);/m.exec(mainActivity)?.[1] || ''
+  const packageName = /^package\s+([\w.]+);/m.exec(mainActivity)?.[1] || ''
   if (packageName !== 'com.arshia.planner' && !mainActivity.includes('import com.arshia.planner.NavaNoteWidgetPlugin;')) {
-    mainActivity = mainActivity.replace(/^(package .*?;\\s*)/m, '$1\\nimport com.arshia.planner.NavaNoteWidgetPlugin;\\n')
+    mainActivity = mainActivity.replace(/^(package .*?;\s*)/m, '$1\nimport com.arshia.planner.NavaNoteWidgetPlugin;\n')
   }
-  const classMarker = /public class MainActivity extends BridgeActivity\\s*\\{/
+  const classMarker = /public class MainActivity extends BridgeActivity\s*\{/
   if (!classMarker.test(mainActivity)) throw new Error('قالب MainActivity.java ناشناخته است؛ ثبت ویجت متوقف شد.')
   mainActivity = mainActivity.replace(classMarker, `public class MainActivity extends BridgeActivity {
     @Override
