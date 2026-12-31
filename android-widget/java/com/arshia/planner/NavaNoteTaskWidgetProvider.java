@@ -104,7 +104,18 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
         if (value instanceof String) {
             String text = (String) value;
             try { return Long.parseLong(text); } catch (Exception ignored) {}
-            try { return java.time.Instant.parse(text).toEpochMilli(); } catch (Exception ignored) {}
+            try {
+                java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US);
+                format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                java.util.Date parsed = format.parse(text);
+                if (parsed != null) return parsed.getTime();
+            } catch (Exception ignored) {}
+            try {
+                java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US);
+                format.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+                java.util.Date parsed = format.parse(text);
+                if (parsed != null) return parsed.getTime();
+            } catch (Exception ignored) {}
         }
         return Long.MAX_VALUE;
     }
