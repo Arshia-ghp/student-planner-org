@@ -48,8 +48,8 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
         Bundle options = manager.getAppWidgetOptions(widgetId);
         int height = options == null ? 180 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180);
         int width = options == null ? 250 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);
-        int maxRows = height < 110 ? 1 : height < 150 ? 2 : height < 205 ? 3 : height < 270 ? 5 : 7;
-        if (width < 150) maxRows = Math.min(maxRows, 2);
+        int maxRows = height < 145 ? 1 : height < 190 ? 2 : height < 245 ? 4 : height < 320 ? 6 : 7;
+        if (width < 150) maxRows = Math.min(maxRows, 1);
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_tasks);
         views.setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending_count, pending.size()));
         views.removeAllViews(R.id.widget_task_list);
@@ -63,7 +63,7 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
             if (meta.isEmpty()) meta = task.optString("due", "");
             if (meta.isEmpty()) meta = priorityLabel(task.optString("priority"));
             row.setTextViewText(R.id.widget_task_meta, meta);
-            row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() ? View.GONE : View.VISIBLE);
+            row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() || width < 150 ? View.GONE : View.VISIBLE);
             row.setBoolean(R.id.widget_task_check, "setChecked", false);
             Intent toggle = new Intent(context, NavaNoteWidgetActionReceiver.class);
             toggle.setAction(ACTION_TOGGLE);
@@ -85,6 +85,7 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             views.setOnClickPendingIntent(R.id.widget_header, open);
             views.setOnClickPendingIntent(R.id.widget_footer, open);
+            if (width < 150) views.setViewVisibility(R.id.widget_footer, View.GONE);
         }
         manager.updateAppWidget(widgetId, views);
     }
