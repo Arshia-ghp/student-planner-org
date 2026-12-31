@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="navanote_widget_label">وظایف NavaNote</string>
+ <string name="widget_pending_count">%1$d کار باقی‌مانده</string>
+</resources>
