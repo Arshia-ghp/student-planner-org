@@ -10,6 +10,7 @@ import { loadData, saveData, mergeData, normalizePlannerData, getStorageStatus, 
 import { formatDate, formatPersianInput, formatPersianTime, gregorianToPersian, persianMonthLength, persianMonthName, persianMonthStartWeekday, persianToGregorian, persianDigits, persianWeekdays, remainingDays, todayLabel, todayISO } from './date'
 import { inspectLocalReminderStatus, requestLocalReminderPermissions, reconcileLocalTaskReminders, scheduleTestLocalNotification } from './localReminders'
 import { PRODUCT_NAME, PRODUCT_TAGLINE, PRODUCT_VERSION } from './brand'
+import { acknowledgeNativeWidgetActions, readNativeWidgetActions, syncNativeTaskWidgets } from './nativeWidgets'
 
 type Tab = 'overview'|'week'|'tasks'|'deadlines'|'settings'
 type SyncResponse = { ok: boolean; data?: PlannerData; error?: string }
@@ -128,7 +129,8 @@ export default function App() {
 
   useEffect(()=>{
     let active=true
-    void saveData(data).then(()=>{
+    void saveData(data).then(async()=>{
+      try { await syncNativeTaskWidgets(data) } catch(error) { console.warn('NavaNote widget refresh failed:', error) }
       if(active){setStorageStatus(getStorageStatus());setStorageError('')}
     }).catch(error=>{
       if(active){
@@ -138,6 +140,50 @@ export default function App() {
     })
     return ()=>{active=false}
   },[data])
+
+  // Import checkbox actions performed outside the app. Each action carries the
+  // task timestamp seen by the widget, so a newer in-app edit always wins.
+  useEffect(()=>{
+    if(!Capacitor.isNativePlatform()) return
+    let active=true
+    let processing=false
+    const processWidgetActions=async()=>{
+      if(processing) return
+      processing=true
+      try {
+        const actions=await readNativeWidgetActions()
+        if(!actions.length) return
+        const current=loadData()
+        const latestByTask=new Map<string,typeof actions[number]>()
+        for(const action of actions){
+          const previous=latestByTask.get(action.taskId)
+          if(!previous || action.updatedAt>previous.updatedAt) latestByTask.set(action.taskId,action)
+        }
+        const tasks=current.tasks.map(task=>{
+          const action=latestByTask.get(task.id)
+          if(!action || task.updatedAt>action.baseUpdatedAt) return task
+          return {...task,done:action.done,updatedAt:action.updatedAt}
+        })
+        const next={...current,tasks}
+        await saveData(next)
+        await acknowledgeNativeWidgetActions(actions)
+        if(active) setData(next)
+      }catch(error){
+        console.warn('NavaNote widget actions will be retried:',error)
+      }finally{processing=false}
+    }
+    const onResume=()=>{
+      if(document.visibilityState==='visible') void processWidgetActions()
+    }
+    void processWidgetActions()
+    window.addEventListener('focus',onResume)
+    document.addEventListener('visibilitychange',onResume)
+    return ()=>{
+      active=false
+      window.removeEventListener('focus',onResume)
+      document.removeEventListener('visibilitychange',onResume)
+    }
+  },[])
 
   // Android keeps local alarms outside the WebView. Re-check and rebuild the
   // queue on launch, after edits, and whenever the user returns to the app.
