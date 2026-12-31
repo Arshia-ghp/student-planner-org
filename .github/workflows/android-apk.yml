@@ -11,6 +11,7 @@ on:
       - 'package-lock.json'
       - 'capacitor.config.ts'
       - 'android-assets/**'
+      - 'android-widget/**'
       - 'scripts/prepare-android.mjs'
       - '.github/workflows/android-apk.yml'
 
