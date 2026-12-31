@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -67,7 +68,13 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
             if (meta.isEmpty()) meta = priorityLabel(task.optString("priority"));
             row.setTextViewText(R.id.widget_task_meta, meta);
             row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() || width < 150 ? View.GONE : View.VISIBLE);
-            row.setBoolean(R.id.widget_task_check, "setChecked", false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                // CheckBox is supported by RemoteViews from Android 12 (API 31).
+                row.setCompoundButtonChecked(R.id.widget_task_check, false);
+            } else {
+                // Older Android versions use a standard TextView action target.
+                row.setTextViewText(R.id.widget_task_check, "○");
+            }
             Intent toggle = new Intent(context, NavaNoteWidgetActionReceiver.class);
             toggle.setAction(ACTION_TOGGLE);
             toggle.putExtra(EXTRA_TASK_ID, taskId);
