@@ -1,5 +1,4 @@
 package com.arshia.planner;
-
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
@@ -7,36 +6,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
-
 public class NavaNoteEventsWidgetProvider extends AppWidgetProvider {
-    private static final String TAG = "NavaNoteEventsWidget";
-
-    @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
-        for (int id : ids) updateWidget(context, manager, id);
-    }
-    @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
-        updateWidget(context, manager, id);
-    }
-    @Override public void onReceive(Context context, Intent intent) {
-        super.onReceive(context, intent);
-        if (intent == null) return;
-        String action = intent.getAction();
-        if (Intent.ACTION_DATE_CHANGED.equals(action) || Intent.ACTION_TIME_CHANGED.equals(action)
-                || Intent.ACTION_TIMEZONE_CHANGED.equals(action)) {
-            Log.d(TAG, "Refreshing event countdowns after system date/time change.");
-            updateAll(context);
-        }
-    }
-    @Override public void onDeleted(Context context, int[] ids) {
-        NavaNoteWidgetSettings.clear(context, ids);
-        super.onDeleted(context, ids);
-    }
-    static void updateAll(Context context) {
-        AppWidgetManager manager = AppWidgetManager.getInstance(context.getApplicationContext());
-        int[] ids = manager.getAppWidgetIds(new ComponentName(context, NavaNoteEventsWidgetProvider.class));
-        for (int id : ids) updateWidget(context, manager, id);
-    }
-    static void updateWidget(Context context, AppWidgetManager manager, int id) {
-        NavaNoteWidgetRenderer.updateEvents(context, manager, id);
-    }
+    private static final String TAG="NavaNoteEventsWidget";
+    @Override public void onUpdate(Context c,AppWidgetManager m,int[] ids){for(int id:ids)updateWidget(c,m,id);}
+    @Override public void onAppWidgetOptionsChanged(Context c,AppWidgetManager m,int id,Bundle b){updateWidget(c,m,id);}
+    @Override public void onReceive(Context c,Intent i){super.onReceive(c,i);if(i==null)return;String a=i.getAction();if(Intent.ACTION_DATE_CHANGED.equals(a)||Intent.ACTION_TIME_CHANGED.equals(a)||Intent.ACTION_TIMEZONE_CHANGED.equals(a)){Log.d(TAG,"Refreshing events");updateAll(c);}}
+    @Override public void onDeleted(Context c,int[] ids){NavaNoteWidgetSettings.clear(c,ids);super.onDeleted(c,ids);}
+    static void updateAll(Context c){AppWidgetManager m=AppWidgetManager.getInstance(c.getApplicationContext());int[] ids=m.getAppWidgetIds(new ComponentName(c,NavaNoteEventsWidgetProvider.class));for(int id:ids)updateWidget(c,m,id);}
+    static void updateWidget(Context c,AppWidgetManager m,int id){NavaNoteWidgetRenderer.updateEvents(c,m,id);}
 }

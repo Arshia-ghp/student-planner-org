@@ -188,4 +188,16 @@ if (!manifest.includes('NavaNoteWidgetConfigActivity')) {
 }
 fs.writeFileSync(manifestPath, manifest, 'utf8')
 
+
+if (!manifest.includes('NavaNoteWidgetRemoteViewsService')) {
+  const block = `
+        <service android:name=".NavaNoteWidgetRemoteViewsService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+
+fs.writeFileSync(manifestPath, manifest, 'utf8')
+
 console.log('Android permissions, NavaNote icons, reminders and all three configurable widgets installed.')

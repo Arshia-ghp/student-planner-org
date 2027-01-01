@@ -3,140 +3,138 @@ package com.arshia.planner;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProviderInfo;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Bundle;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.util.TypedValue;
 import android.widget.RemoteViews;
 
 public final class NavaNoteWidgetSettings {
-    private static final String PREFS = "navanote_widget";
-    private NavaNoteWidgetSettings() {}
+    private static final String PREFS="navanote_widget";
+    private NavaNoteWidgetSettings(){}
+    private static String key(int id,String name){return "widget."+id+"."+name;}
+    private static SharedPreferences prefs(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);}
+    public static String theme(Context c,int id){return prefs(c).getString(key(id,"theme"),"cream");}
+    public static String shape(Context c,int id){return prefs(c).getString(key(id,"shape"),"rounded");}
+    public static String density(Context c,int id){return prefs(c).getString(key(id,"density"),"comfortable");}
+    public static int opacity(Context c,int id){return prefs(c).getInt(key(id,"opacity"),90);}
+    public static int inset(Context c,int id){return prefs(c).getInt(key(id,"inset"),6);}
+    public static int fontSize(Context c,int id){return prefs(c).getInt(key(id,"font"),13);}
 
-    private static String key(int id, String name) { return "widget." + id + "." + name; }
-    private static SharedPreferences prefs(Context context) {
-        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    static int titleColor(Context c,int id){
+        String t=theme(c,id);if("graphite".equals(t))return 0xFFF4F6FA;if("sage".equals(t))return 0xFF263B2D;return 0xFF252A32;
     }
-    public static String theme(Context context, int id) { return prefs(context).getString(key(id, "theme"), "cream"); }
-    public static String shape(Context context, int id) { return prefs(context).getString(key(id, "shape"), "rounded"); }
-    public static String density(Context context, int id) { return prefs(context).getString(key(id, "density"), "comfortable"); }
-    public static int itemLimit(Context context, int id) { return prefs(context).getInt(key(id, "items"), 0); }
+    static int secondaryColor(Context c,int id){
+        String t=theme(c,id);if("graphite".equals(t))return 0xFFD0D7E0;if("sage".equals(t))return 0xFF617765;return 0xFF6D7784;
+    }
+    static int accentColor(Context c,int id){
+        String t=theme(c,id);if("graphite".equals(t))return 0xFFB6D7C0;if("sage".equals(t))return 0xFF477A57;return 0xFF6E887B;
+    }
+    static int baseBackground(Context c,int id){
+        String t=theme(c,id);if("graphite".equals(t))return 0xFF202A36;if("sage".equals(t))return 0xFFE8F0E7;return 0xFFF3F0E9;
+    }
+    static int cornerRadius(Context c,int id){
+        String s=shape(c,id);if("soft".equals(s))return 34;if("square".equals(s))return 8;return 22;
+    }
+    static int dp(Context c,int value){return Math.round(value*c.getResources().getDisplayMetrics().density);}
+    static int contentInset(Context c,int id){return dp(c,"compact".equals(density(c,id))?10:14);}
 
-    static int titleColor(Context context, int id) {
-        String theme = theme(context, id);
-        if ("graphite".equals(theme)) return 0xFFF2F4F7;
-        if ("sage".equals(theme)) return 0xFF29392E;
-        return 0xFF262B32;
+    static Bitmap backgroundBitmap(Context c,int id){
+        final int size=256;
+        Bitmap bitmap=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);
+        Canvas canvas=new Canvas(bitmap);
+        Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        int color=baseBackground(c,id);
+        int alpha=Math.max(10,Math.min(100,opacity(c,id)))*255/100;
+        paint.setColor((color&0x00FFFFFF)|(alpha<<24));
+        float inset=Math.min(90f,Math.max(0f,inset(c,id)*size/180f));
+        float radius=Math.max(8f,cornerRadius(c,id)*size/180f);
+        RectF rect=new RectF(inset,inset,size-inset,size-inset);
+        canvas.drawRoundRect(rect,radius,radius,paint);
+        Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
+        stroke.setStyle(Paint.Style.STROKE);stroke.setStrokeWidth(2f);stroke.setColor(0x28FFFFFF);
+        canvas.drawRoundRect(rect,radius,radius,stroke);
+        return bitmap;
     }
-    static int secondaryColor(Context context, int id) {
-        String theme = theme(context, id);
-        if ("graphite".equals(theme)) return 0xFFB5BFCA;
-        if ("sage".equals(theme)) return 0xFF667A69;
-        return 0xFF68717D;
+    static void applyTaskTheme(Context c,int id,RemoteViews v){
+        v.setImageViewBitmap(R.id.widget_background,backgroundBitmap(c,id));
+        v.setTextColor(R.id.widget_brand_title,titleColor(c,id));
+        v.setTextColor(R.id.widget_count,secondaryColor(c,id));
+        v.setTextColor(R.id.widget_empty,secondaryColor(c,id));
+        v.setTextColor(R.id.widget_footer,secondaryColor(c,id));
+        v.setTextColor(R.id.widget_settings,secondaryColor(c,id));
+        v.setTextViewTextSize(R.id.widget_brand_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id)+2);
+        int pad=contentInset(c,id);
+        v.setViewPadding(R.id.widget_content,pad,pad,pad,Math.max(dp(c,5),pad/2));
     }
-    static int accentColor(Context context, int id) {
-        String theme = theme(context, id);
-        if ("graphite".equals(theme)) return 0xFFA8C8B3;
-        if ("sage".equals(theme)) return 0xFF477354;
-        return 0xFF637B70;
+    static void applyTaskRowTheme(Context c,int id,RemoteViews row){
+        row.setTextColor(R.id.widget_task_title,titleColor(c,id));
+        row.setTextColor(R.id.widget_task_meta,secondaryColor(c,id));
+        row.setTextColor(R.id.widget_task_check,accentColor(c,id));
+        row.setTextViewTextSize(R.id.widget_task_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id));
+        row.setTextViewTextSize(R.id.widget_task_meta,TypedValue.COMPLEX_UNIT_SP,Math.max(9,fontSize(c,id)-3));
+        int vertical="compact".equals(density(c,id))?dp(c,1):dp(c,5);
+        row.setViewPadding(R.id.widget_task_row_root,dp(c,2),vertical,dp(c,2),vertical);
     }
-    static int backgroundResource(Context context, int id) {
-        String theme = theme(context, id);
-        String shape = shape(context, id);
-        if ("graphite".equals(theme)) {
-            if ("soft".equals(shape)) return R.drawable.widget_bg_graphite_soft;
-            if ("square".equals(shape)) return R.drawable.widget_bg_graphite_square;
-            return R.drawable.widget_bg_graphite_rounded;
-        }
-        if ("sage".equals(theme)) {
-            if ("soft".equals(shape)) return R.drawable.widget_bg_sage_soft;
-            if ("square".equals(shape)) return R.drawable.widget_bg_sage_square;
-            return R.drawable.widget_bg_sage_rounded;
-        }
-        if ("soft".equals(shape)) return R.drawable.widget_bg_cream_soft;
-        if ("square".equals(shape)) return R.drawable.widget_bg_cream_square;
-        return R.drawable.widget_navanote_background;
+    static void applyInfoTheme(Context c,int id,RemoteViews v){
+        v.setImageViewBitmap(R.id.info_widget_background,backgroundBitmap(c,id));
+        v.setTextColor(R.id.info_widget_title,titleColor(c,id));
+        v.setTextColor(R.id.info_widget_subtitle,secondaryColor(c,id));
+        v.setTextColor(R.id.info_widget_count,accentColor(c,id));
+        v.setTextColor(R.id.info_widget_empty,secondaryColor(c,id));
+        v.setTextColor(R.id.info_widget_footer,secondaryColor(c,id));
+        v.setTextColor(R.id.info_widget_settings,secondaryColor(c,id));
+        v.setTextViewTextSize(R.id.info_widget_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id)+2);
+        int pad=contentInset(c,id);
+        v.setViewPadding(R.id.info_widget_content,pad,pad,pad,Math.max(dp(c,5),pad/2));
     }
-
-    static void applyTaskTheme(Context context, int id, RemoteViews views) {
-        views.setInt(R.id.widget_root, "setBackgroundResource", backgroundResource(context, id));
-        views.setTextColor(R.id.widget_brand_title, titleColor(context, id));
-        views.setTextColor(R.id.widget_count, secondaryColor(context, id));
-        views.setTextColor(R.id.widget_empty, secondaryColor(context, id));
-        views.setTextColor(R.id.widget_footer, secondaryColor(context, id));
-        views.setTextColor(R.id.widget_settings, secondaryColor(context, id));
-        int vertical = "compact".equals(density(context, id)) ? dp(context, 1) : dp(context, 4);
-        views.setViewPadding(R.id.widget_task_list, 0, vertical, 0, 0);
+    static void applyInfoRowTheme(Context c,int id,RemoteViews row){
+        row.setTextColor(R.id.info_row_time,accentColor(c,id));
+        row.setTextColor(R.id.info_row_title,titleColor(c,id));
+        row.setTextColor(R.id.info_row_meta,secondaryColor(c,id));
+        row.setTextColor(R.id.info_row_badge,accentColor(c,id));
+        row.setTextViewTextSize(R.id.info_row_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id));
+        row.setTextViewTextSize(R.id.info_row_meta,TypedValue.COMPLEX_UNIT_SP,Math.max(9,fontSize(c,id)-3));
+        int vertical="compact".equals(density(c,id))?dp(c,2):dp(c,6);
+        row.setViewPadding(R.id.info_row_root,dp(c,2),vertical,dp(c,2),vertical);
     }
-    static void applyTaskRowTheme(Context context, int id, RemoteViews row) {
-        row.setTextColor(R.id.widget_task_title, titleColor(context, id));
-        row.setTextColor(R.id.widget_task_meta, secondaryColor(context, id));
-        row.setTextColor(R.id.widget_task_check, accentColor(context, id));
-        int vertical = "compact".equals(density(context, id)) ? dp(context, 0) : dp(context, 2);
-        row.setViewPadding(R.id.widget_task_row_root, 0, vertical, 0, vertical);
+    static Intent collectionIntent(Context c,int id,String type){
+        Intent intent=new Intent(c,NavaNoteWidgetRemoteViewsService.class);
+        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);intent.putExtra("widget_type",type);
+        intent.setData(android.net.Uri.parse(intent.toUri(Intent.URI_INTENT_SCHEME)));
+        return intent;
     }
-    static void applyInfoTheme(Context context, int id, RemoteViews views) {
-        views.setInt(R.id.info_widget_root, "setBackgroundResource", backgroundResource(context, id));
-        views.setTextColor(R.id.info_widget_title, titleColor(context, id));
-        views.setTextColor(R.id.info_widget_subtitle, secondaryColor(context, id));
-        views.setTextColor(R.id.info_widget_count, accentColor(context, id));
-        views.setTextColor(R.id.info_widget_empty, secondaryColor(context, id));
-        views.setTextColor(R.id.info_widget_footer, secondaryColor(context, id));
-        views.setTextColor(R.id.info_widget_settings, secondaryColor(context, id));
-        int vertical = "compact".equals(density(context, id)) ? dp(context, 1) : dp(context, 4);
-        views.setViewPadding(R.id.info_widget_list, 0, vertical, 0, 0);
+    static PendingIntent settingsPendingIntent(Context c,int id){
+        Intent i=new Intent(c,NavaNoteWidgetConfigActivity.class);i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(c,810000+id,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
     }
-    static void applyInfoRowTheme(Context context, int id, RemoteViews row) {
-        row.setTextColor(R.id.info_row_time, accentColor(context, id));
-        row.setTextColor(R.id.info_row_title, titleColor(context, id));
-        row.setTextColor(R.id.info_row_meta, secondaryColor(context, id));
-        row.setTextColor(R.id.info_row_badge, accentColor(context, id));
-        int vertical = "compact".equals(density(context, id)) ? dp(context, 2) : dp(context, 6);
-        row.setViewPadding(R.id.info_row_root, 0, vertical, 0, vertical);
+    static PendingIntent openAppPendingIntent(Context c,int id,int offset){
+        Intent i=new Intent(c,NavaNoteWidgetActionReceiver.class);i.setAction(NavaNoteWidgetActionReceiver.ACTION_OPEN_APP);
+        i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);
+        return PendingIntent.getBroadcast(c,820000+id+offset,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
     }
-    static int visibleRows(Context context, AppWidgetManager manager, int id) {
-        Bundle options = manager.getAppWidgetOptions(id);
-        int height = options == null ? 180 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180);
-        int width = options == null ? 250 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);
-        int automatic = height < 145 ? 1 : height < 190 ? 2 : height < 250 ? 3 : height < 330 ? 5 : height < 420 ? 8 : 10;
-        if (width < 135) automatic = Math.min(automatic, 2);
-        int limit = itemLimit(context, id);
-        return limit > 0 ? Math.min(automatic, limit) : automatic;
+    static PendingIntent collectionTemplate(Context c,int id,String type){
+        Intent i=new Intent(c,NavaNoteWidgetActionReceiver.class);
+        i.setAction("tasks".equals(type)?NavaNoteTaskWidgetProvider.ACTION_TOGGLE:NavaNoteWidgetActionReceiver.ACTION_OPEN_APP);
+        i.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,id);
+        int flags=PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_MUTABLE;
+        return PendingIntent.getBroadcast(c,830000+id+("tasks".equals(type)?1:2),i,flags);
     }
-    static int dp(Context context, int value) {
-        return Math.round(value * context.getResources().getDisplayMetrics().density);
+    static void updateById(Context c,AppWidgetManager m,int id){
+        AppWidgetProviderInfo info=m.getAppWidgetInfo(id);if(info==null||info.provider==null)return;
+        String name=info.provider.getClassName();
+        if(name.endsWith("NavaNoteTaskWidgetProvider"))NavaNoteTaskWidgetProvider.updateWidget(c,m,id);
+        else if(name.endsWith("NavaNoteScheduleWidgetProvider"))NavaNoteScheduleWidgetProvider.updateWidget(c,m,id);
+        else if(name.endsWith("NavaNoteEventsWidgetProvider"))NavaNoteEventsWidgetProvider.updateWidget(c,m,id);
     }
-    static PendingIntent settingsPendingIntent(Context context, int widgetId) {
-        Intent intent = new Intent(context, NavaNoteWidgetConfigActivity.class);
-        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        return PendingIntent.getActivity(context, 810000 + widgetId, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    }
-    static PendingIntent openAppPendingIntent(Context context, int widgetId, int requestOffset) {
-        Intent intent = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        if (intent == null) return null;
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        return PendingIntent.getActivity(context, 820000 + widgetId + requestOffset, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-    }
-    static void updateById(Context context, AppWidgetManager manager, int widgetId) {
-        AppWidgetProviderInfo info = manager.getAppWidgetInfo(widgetId);
-        if (info == null || info.provider == null) return;
-        String name = info.provider.getClassName();
-        if (name.endsWith("NavaNoteTaskWidgetProvider")) NavaNoteTaskWidgetProvider.updateWidget(context, manager, widgetId);
-        else if (name.endsWith("NavaNoteScheduleWidgetProvider")) NavaNoteScheduleWidgetProvider.updateWidget(context, manager, widgetId);
-        else if (name.endsWith("NavaNoteEventsWidgetProvider")) NavaNoteEventsWidgetProvider.updateWidget(context, manager, widgetId);
-    }
-    static void clear(Context context, int[] ids) {
-        SharedPreferences.Editor editor = prefs(context).edit();
-        for (int id : ids) {
-            editor.remove(key(id, "theme"));
-            editor.remove(key(id, "shape"));
-            editor.remove(key(id, "density"));
-            editor.remove(key(id, "items"));
-        }
-        editor.apply();
+    static void clear(Context c,int[] ids){
+        SharedPreferences.Editor e=prefs(c).edit();
+        for(int id:ids){e.remove(key(id,"theme"));e.remove(key(id,"shape"));e.remove(key(id,"density"));e.remove(key(id,"items"));e.remove(key(id,"opacity"));e.remove(key(id,"inset"));e.remove(key(id,"font"));}
+        e.apply();
     }
 }
