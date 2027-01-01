@@ -52,7 +52,7 @@ public final class NavaNoteWidgetRenderer {
                     return a.optString("start", "99:99").compareTo(b.optString("start", "99:99"));
                 }
             });
-            String subtitle = WEEKDAYS[dayIndex] + " · " + data.todayDisplay;
+            String subtitle = WEEKDAYS[dayIndex] + " · امروز";
             renderInfo(context, manager, widgetId, "برنامهٔ امروز", subtitle,
                 persianDigits(String.valueOf(today.size())) + " برنامه", today, true,
                 today.isEmpty() ? "برای امروز برنامه‌ای ثبت نشده است" : "");
@@ -142,7 +142,7 @@ public final class NavaNoteWidgetRenderer {
                 String kind = item.optString("kindLabel", kindLabel(item.optString("kind", "event")));
                 String dateDisplay = item.optString("dateDisplay", item.optString("date", ""));
                 String at = item.optString("time", "");
-                meta = kind + " · " + dateDisplay + (at.isEmpty() ? "" : " · " + at);
+                meta = dateDisplay + (at.isEmpty() ? "" : " · " + at);
                 badge = kind;
             }
             row.setTextViewText(R.id.info_row_time, timeText);
