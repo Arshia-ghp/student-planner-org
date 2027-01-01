@@ -640,20 +640,3 @@ body,button,input,select,textarea{font-family:Vazirmatn,"IRANSansX","Segoe UI",T
   .modal-head{top:-9px;padding-top:6px;padding-bottom:8px}
   .modal-footer{padding-top:8px}
 }
-
-/* Per-record reminder editor */
-.reminder-editor{margin-top:16px;padding:13px;border:1px solid var(--border,#e8edf4);border-radius:11px;background:var(--surface-muted,#f8fafc)}
-.reminder-editor-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
-.reminder-editor-head b,.reminder-editor-head small{display:block}
-.reminder-editor-head b{font-size:11px;color:var(--text-strong,#27314a)}
-.reminder-editor-head small{font-size:9px;color:var(--muted,#8993a6);margin-top:4px;line-height:1.7}
-.reminder-add{padding:7px 10px;font-size:9px}
-.reminder-entries{display:grid;gap:7px}
-.reminder-entry{display:flex;align-items:center;gap:7px;min-width:0}
-.reminder-entry-label{font-size:9px;color:var(--muted,#8993a6);width:45px;flex:none}
-.reminder-number{width:72px;min-width:0;min-height:35px;padding:6px 8px}
-.reminder-unit{flex:1;min-width:0;min-height:35px;padding:6px 8px}
-.reminder-remove{width:34px;height:34px;flex:none;display:grid;place-items:center;border:1px solid var(--border,#e8edf4);border-radius:8px;background:var(--surface,#fff);color:#c56b6b}
-.reminder-remove:hover{background:#fff0f0;border-color:#efcaca}
-.reminder-empty{padding:10px;border-radius:8px;background:var(--surface,#fff);font-size:10px;color:var(--muted,#8993a6);text-align:center}
-@media(max-width:390px){.reminder-editor-head{align-items:flex-start;flex-direction:column}.reminder-add{align-self:flex-start}.reminder-entry-label{width:39px;font-size:8px}.reminder-number{width:60px}}

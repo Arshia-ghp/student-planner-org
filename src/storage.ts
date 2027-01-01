@@ -41,15 +41,6 @@ function normalizePriority(value: unknown): Priority {
   return 'normal'
 }
 
-const DEFAULT_TASK_REMINDERS = [1440, 720, 360, 120]
-const DEFAULT_DEADLINE_REMINDERS = [1440, 120]
-function normalizeReminderOffsets(value: unknown, fallback: number[]): number[] {
-  if (!Array.isArray(value)) return [...fallback]
-  return [...new Set(value.map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 525600))]
-    .sort((a,b) => b-a)
-    .slice(0,20)
-}
-
 function finiteNumber(value: unknown, fallback: number): number {
   const number = Number(value)
   return Number.isFinite(number) && number >= 0 ? number : fallback
@@ -90,7 +81,6 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
         date,
         ...(item.time ? {time:String(item.time)} : {}),
         kind:(item.kind==='deadline'||item.kind==='event'?item.kind:'exam') as Deadline['kind'],
-        ...(item.reminders !== undefined ? {reminders:normalizeReminderOffsets(item.reminders,DEFAULT_DEADLINE_REMINDERS)} : {reminders:[...DEFAULT_DEADLINE_REMINDERS]}),
         ...(item.notes ? {notes:String(item.notes)} : {}),
         updatedAt:finiteNumber(item.updatedAt,now+index),
         ...(item.deleted ? {deleted:true} : {})
@@ -136,7 +126,6 @@ export function normalizePlannerData(input: unknown): PlannerData | null {
       ...(due ? {due,dueTime} : {}),
       ...(dueAt ? {dueAt} : {}),
       done:Boolean(item.done),
-      reminders:normalizeReminderOffsets(item.reminders,DEFAULT_TASK_REMINDERS),
       ...(item.notes ? {notes:String(item.notes)} : {}),
       updatedAt:finiteNumber(item.updatedAt,now+(legacy?2000:0)+index),
       ...(item.deleted?{deleted:true}:{})
