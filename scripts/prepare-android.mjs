@@ -79,4 +79,137 @@ for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {
   copyTree(path.join(assetsRoot, entry.name), path.join(androidRoot, 'res', entry.name))
 }
 
-console.log('Android notification permissions, transparent NavaNote mark, warm adaptive-icon background, status icon and sound installed.')
+// Use the selected NavaNote logo as a transparent mark everywhere; never paint a white/cream tile behind it.
+const transparentLogo = path.join(root, 'brand-assets', 'NavaNote-logo-transparent-512.png')
+if (!fs.existsSync(transparentLogo)) throw new Error('Transparent NavaNote logo asset is missing.')
+const mipmapRoot = path.join(androidRoot, 'res')
+for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+  const directory = path.join(mipmapRoot, `mipmap-${density}`)
+  fs.mkdirSync(directory, { recursive: true })
+  for (const name of ['ic_launcher.png', 'ic_launcher_round.png']) {
+    fs.copyFileSync(transparentLogo, path.join(directory, name))
+  }
+}
+
+// Install the native task-widget implementation. These sources are kept outside the
+// generated Capacitor project because CI recreates android/ from scratch on every build.
+const widgetRoot = path.join(root, 'android-widget')
+copyTree(path.join(widgetRoot, 'java'), path.join(androidRoot, 'java'))
+copyTree(path.join(widgetRoot, 'res'), path.join(androidRoot, 'res'))
+
+// Register the Capacitor bridge that mirrors the verified local planner data into
+// widget-private SharedPreferences and imports checkbox actions back into IndexedDB.
+const javaRoot = path.join(androidRoot, 'java')
+function findMainActivity(directory) {
+  if (!fs.existsSync(directory)) return null
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+    const candidate = path.join(directory, entry.name)
+    if (entry.isDirectory()) {
+      const found = findMainActivity(candidate)
+      if (found) return found
+    } else if (entry.name === 'MainActivity.java') return candidate
+  }
+  return null
+}
+const mainActivityPath = findMainActivity(javaRoot)
+if (!mainActivityPath) throw new Error('MainActivity.java پیدا نشد؛ ثبت ویجت بدون ثبت امن Capacitor plugin انجام نمی‌شود.')
+let mainActivity = fs.readFileSync(mainActivityPath, 'utf8')
+if (!mainActivity.includes('NavaNoteWidgetPlugin.class')) {
+  if (!mainActivity.includes('import android.os.Bundle;')) {
+    mainActivity = mainActivity.replace(/^(package .*?;\s*)/m, '$1\nimport android.os.Bundle;\n')
+  }
+  const packageName = /^package\s+([\w.]+);/m.exec(mainActivity)?.[1] || ''
+  if (packageName !== 'com.arshia.planner' && !mainActivity.includes('import com.arshia.planner.NavaNoteWidgetPlugin;')) {
+    mainActivity = mainActivity.replace(/^(package .*?;\s*)/m, '$1\nimport com.arshia.planner.NavaNoteWidgetPlugin;\n')
+  }
+  const classMarker = /public class MainActivity extends BridgeActivity\s*\{/
+  if (!classMarker.test(mainActivity)) throw new Error('قالب MainActivity.java ناشناخته است؛ ثبت ویجت متوقف شد.')
+  mainActivity = mainActivity.replace(classMarker, `public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NavaNoteWidgetPlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+`)
+  fs.writeFileSync(mainActivityPath, mainActivity, 'utf8')
+}
+
+// Declare both the home-screen widget provider and its private checkbox receiver.
+if (!manifest.includes('NavaNoteTaskWidgetProvider')) {
+  const widgetReceivers = `
+        <receiver
+            android:name=".NavaNoteTaskWidgetProvider"
+            android:exported="true"
+            android:label="@string/navanote_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/navanote_task_widget_info" />
+        </receiver>
+        <receiver
+            android:name=".NavaNoteWidgetActionReceiver"
+            android:exported="false" />
+`
+  manifest = manifest.replace('</application>', widgetReceivers + '    </application>')
+  fs.writeFileSync(manifestPath, manifest, 'utf8')
+}
+
+
+if (!manifest.includes('NavaNoteScheduleWidgetProvider')) {
+  const block = `
+        <receiver android:name=".NavaNoteScheduleWidgetProvider" android:exported="true"
+            android:label="@string/navanote_schedule_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/navanote_schedule_widget_info" />
+        </receiver>
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+if (!manifest.includes('NavaNoteEventsWidgetProvider')) {
+  const block = `
+        <receiver android:name=".NavaNoteEventsWidgetProvider" android:exported="true"
+            android:label="@string/navanote_events_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/navanote_events_widget_info" />
+        </receiver>
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+if (!manifest.includes('NavaNoteWidgetConfigActivity')) {
+  const block = `
+        <activity android:name=".NavaNoteWidgetConfigActivity" android:exported="true"
+            android:label="@string/navanote_widget_config_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+fs.writeFileSync(manifestPath, manifest, 'utf8')
+
+
+if (!manifest.includes('NavaNoteWidgetRemoteViewsService')) {
+  const block = `
+        <service android:name=".NavaNoteWidgetRemoteViewsService"
+            android:permission="android.permission.BIND_REMOTEVIEWS"
+            android:exported="false" />
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+
+fs.writeFileSync(manifestPath, manifest, 'utf8')
+
+console.log('Android permissions, NavaNote icons, reminders and all three configurable widgets installed.')

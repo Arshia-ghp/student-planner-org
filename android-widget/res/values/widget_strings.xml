@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+ <string name="navanote_widget_label">وظایف NavaNote</string>
+ <string name="navanote_schedule_widget_label">برنامه امروز NavaNote</string>
+ <string name="navanote_events_widget_label">رویدادهای NavaNote</string>
+ <string name="navanote_widget_config_title">شخصی‌سازی ویجت NavaNote</string>
+ <string name="navanote_widget_description">وظایف باز را ببین و بدون باز کردن برنامه انجام‌شدنشان را علامت بزن.</string>
+ <string name="navanote_schedule_widget_description">برنامه هفتگی امروز را همراه ساعت و وضعیت کلاس‌ها ببین؛ هر روز خودکار به‌روز می‌شود.</string>
+ <string name="navanote_events_widget_description">نزدیک‌ترین امتحان‌ها، ددلاین‌ها و رویدادها را با شمارش روزهای باقی‌مانده ببین.</string>
+ <string name="widget_pending_count">%1$d کار باقی‌مانده</string>
+</resources>

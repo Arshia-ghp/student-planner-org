@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/info_row_root" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:layoutDirection="rtl" android:minHeight="50dp" android:paddingStart="2dp" android:paddingEnd="2dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:clickable="true" android:focusable="false">
+ <TextView android:id="@+id/info_row_time" android:layout_width="66dp" android:layout_height="38dp" android:gravity="center" android:background="@drawable/widget_pill" android:textColor="#FF315D48" android:textSize="10sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+ <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:paddingStart="8dp" android:paddingEnd="5dp">
+  <TextView android:id="@+id/info_row_title" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FF18212B" android:textSize="13sp" android:textStyle="bold" android:maxLines="2" android:ellipsize="end"/>
+  <TextView android:id="@+id/info_row_meta" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="#FF405347" android:textSize="10sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end"/>
+ </LinearLayout>
+ <TextView android:id="@+id/info_row_badge" android:layout_width="wrap_content" android:layout_height="wrap_content" android:gravity="center" android:textColor="#FF315D48" android:textSize="9sp" android:textStyle="bold" android:maxLines="1" android:background="@drawable/widget_pill" android:paddingStart="7dp" android:paddingEnd="7dp"/>
+</LinearLayout>
