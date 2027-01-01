@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+ android:id="@+id/info_widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+ android:orientation="vertical" android:layoutDirection="rtl" android:paddingStart="14dp"
+ android:paddingEnd="14dp" android:paddingTop="10dp" android:paddingBottom="8dp"
+ android:background="@drawable/widget_navanote_background">
+ <LinearLayout android:id="@+id/info_widget_header" android:layout_width="match_parent"
+  android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:paddingBottom="3dp">
+  <TextView android:id="@+id/info_widget_title" android:layout_width="0dp" android:layout_height="wrap_content"
+   android:layout_weight="1" android:text="برنامهٔ امروز" android:textColor="#262B32" android:textSize="15sp" android:textStyle="bold"/>
+  <TextView android:id="@+id/info_widget_count" android:layout_width="wrap_content" android:layout_height="wrap_content"
+   android:textColor="#637B70" android:textSize="10sp"/>
+  <TextView android:id="@+id/info_widget_settings" android:layout_width="30dp" android:layout_height="30dp"
+   android:gravity="center" android:text="⚙" android:textColor="#68717D" android:textSize="16sp"/>
+ </LinearLayout>
+ <TextView android:id="@+id/info_widget_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content"
+  android:maxLines="1" android:ellipsize="end" android:textColor="#68717D" android:textSize="10sp" android:paddingBottom="6dp"/>
+ <TextView android:layout_width="match_parent" android:layout_height="1dp" android:background="#7F96928A" android:text=""/>
+ <LinearLayout android:id="@+id/info_widget_list" android:layout_width="match_parent" android:layout_height="0dp"
+  android:layout_weight="1" android:orientation="vertical"/>
+ <TextView android:id="@+id/info_widget_empty" android:layout_width="match_parent" android:layout_height="wrap_content"
+  android:gravity="center" android:padding="10dp" android:text="موردی برای نمایش وجود ندارد"
+  android:textColor="#68717D" android:textSize="11sp" android:visibility="gone"/>
+ <TextView android:id="@+id/info_widget_footer" android:layout_width="match_parent" android:layout_height="wrap_content"
+  android:gravity="end" android:paddingTop="4dp" android:text="باز کردن NavaNote  ›" android:textColor="#68717D" android:textSize="10sp"/>
+</LinearLayout>

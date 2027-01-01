@@ -28,6 +28,10 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
     @Override public void onAppWidgetOptionsChanged(Context context, AppWidgetManager manager, int id, Bundle options) {
         updateWidget(context, manager, id);
     }
+    @Override public void onDeleted(Context context, int[] ids) {
+        NavaNoteWidgetSettings.clear(context, ids);
+        super.onDeleted(context, ids);
+    }
     static void updateAll(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context.getApplicationContext());
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, NavaNoteTaskWidgetProvider.class));
@@ -68,13 +72,9 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
                 return p != 0 ? p : Long.compare(due(a), due(b));
             }
         });
-        Bundle options = manager.getAppWidgetOptions(widgetId);
-        int height = options == null ? 180 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 180);
-        int width = options == null ? 250 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);
-        int maxRows = height < 145 ? 1 : height < 190 ? 2 : height < 245 ? 4 : height < 320 ? 6 : 7;
-        if (width < 150) maxRows = Math.min(maxRows, 1);
-
+        int maxRows = NavaNoteWidgetSettings.visibleRows(context, manager, widgetId);
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_tasks);
+        NavaNoteWidgetSettings.applyTaskTheme(context, widgetId, views);
         views.setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending_count, pending.size()));
         views.removeAllViews(R.id.widget_task_list);
         int visible = Math.min(maxRows, pending.size());
@@ -82,13 +82,14 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
             JSONObject task = pending.get(i);
             String taskId = task.optString("id", "");
             RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_task_row);
+            NavaNoteWidgetSettings.applyTaskRowTheme(context, widgetId, row);
             String title = task.optString("title", "وظیفه بدون عنوان");
             row.setTextViewText(R.id.widget_task_title, title);
             String meta = task.optString("dueDisplay", "");
             if (meta.isEmpty()) meta = task.optString("due", "");
             if (meta.isEmpty()) meta = priorityLabel(task.optString("priority"));
             row.setTextViewText(R.id.widget_task_meta, meta);
-            row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() || width < 150 ? View.GONE : View.VISIBLE);
+            row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() ? View.GONE : View.VISIBLE);
 
             Intent toggle = new Intent(context, NavaNoteWidgetActionReceiver.class);
             toggle.setAction(ACTION_TOGGLE);
@@ -101,19 +102,17 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
         }
         if (pending.isEmpty()) {
             views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
-            views.setTextViewText(R.id.widget_empty, "هنوز وظیفه بازی ثبت نشده است");
+            views.setTextViewText(R.id.widget_empty, "هنوز وظیفه‌ای ثبت نشده است");
         } else {
             views.setViewVisibility(R.id.widget_empty, View.GONE);
         }
 
-        Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-        if (launch != null) {
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent open = PendingIntent.getActivity(context, widgetId + 70000, launch,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent settings = NavaNoteWidgetSettings.settingsPendingIntent(context, widgetId);
+        views.setOnClickPendingIntent(R.id.widget_settings, settings);
+        PendingIntent open = NavaNoteWidgetSettings.openAppPendingIntent(context, widgetId, 700);
+        if (open != null) {
             views.setOnClickPendingIntent(R.id.widget_header, open);
             views.setOnClickPendingIntent(R.id.widget_footer, open);
-            if (width < 150) views.setViewVisibility(R.id.widget_footer, View.GONE);
         }
         manager.updateAppWidget(widgetId, views);
     }

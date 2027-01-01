@@ -133,6 +133,12 @@ export default function App() {
       try {
         const widgetData = {
           ...data,
+          todayDisplay: todayLabel(),
+          deadlines: data.deadlines.map(item => ({
+            ...item,
+            dateDisplay: formatDate(item.date),
+            kindLabel: kindText[item.kind]
+          })),
           tasks: data.tasks.map(task => ({
             ...task,
             dueDisplay: task.due

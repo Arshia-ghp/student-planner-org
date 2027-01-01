@@ -144,4 +144,48 @@ if (!manifest.includes('NavaNoteTaskWidgetProvider')) {
   fs.writeFileSync(manifestPath, manifest, 'utf8')
 }
 
-console.log('Android permissions, NavaNote icons, offline reminders and interactive task widgets installed.')
+
+if (!manifest.includes('NavaNoteScheduleWidgetProvider')) {
+  const block = `
+        <receiver android:name=".NavaNoteScheduleWidgetProvider" android:exported="true"
+            android:label="@string/navanote_schedule_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/navanote_schedule_widget_info" />
+        </receiver>
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+if (!manifest.includes('NavaNoteEventsWidgetProvider')) {
+  const block = `
+        <receiver android:name=".NavaNoteEventsWidgetProvider" android:exported="true"
+            android:label="@string/navanote_events_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/navanote_events_widget_info" />
+        </receiver>
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+if (!manifest.includes('NavaNoteWidgetConfigActivity')) {
+  const block = `
+        <activity android:name=".NavaNoteWidgetConfigActivity" android:exported="true"
+            android:label="@string/navanote_widget_config_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+`
+  manifest = manifest.replace('</application>', block + '    </application>')
+}
+fs.writeFileSync(manifestPath, manifest, 'utf8')
+
+console.log('Android permissions, NavaNote icons, reminders and all three configurable widgets installed.')

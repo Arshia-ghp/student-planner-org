@@ -18,9 +18,20 @@ public class NavaNoteWidgetPlugin extends Plugin {
         try {
             JSONObject data = new JSONObject(raw);
             JSONArray tasks = data.optJSONArray("tasks");
+            JSONArray classes = data.optJSONArray("classes");
+            JSONArray deadlines = data.optJSONArray("deadlines");
             if (tasks == null) tasks = new JSONArray();
-            getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("tasks", tasks.toString()).apply();
+            if (classes == null) classes = new JSONArray();
+            if (deadlines == null) deadlines = new JSONArray();
+            SharedPreferences.Editor editor = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+            editor.putString("tasks", tasks.toString());
+            editor.putString("classes", classes.toString());
+            editor.putString("deadlines", deadlines.toString());
+            editor.putString("todayDisplay", data.optString("todayDisplay", ""));
+            editor.apply();
             NavaNoteTaskWidgetProvider.updateAll(getContext());
+            NavaNoteScheduleWidgetProvider.updateAll(getContext());
+            NavaNoteEventsWidgetProvider.updateAll(getContext());
             call.resolve(new JSObject());
         } catch (Exception error) { call.reject("Could not update NavaNote widgets", null, error); }
     }
