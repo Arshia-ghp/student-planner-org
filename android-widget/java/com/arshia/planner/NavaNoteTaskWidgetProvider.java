@@ -5,8 +5,8 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.View;
 import android.widget.RemoteViews;
 import org.json.JSONArray;
@@ -20,8 +20,6 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
     static final String PREFS = "navanote_widget";
     static final String ACTION_TOGGLE = "com.arshia.planner.widget.TOGGLE_TASK";
     static final String EXTRA_TASK_ID = "task_id";
-    private static final String TAG = "NavaNoteWidget";
-
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         for (int id : ids) updateWidget(context, manager, id);
     }
@@ -29,34 +27,14 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
         updateWidget(context, manager, id);
     }
     static void updateAll(Context context) {
-        AppWidgetManager manager = AppWidgetManager.getInstance(context.getApplicationContext());
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
         int[] ids = manager.getAppWidgetIds(new ComponentName(context, NavaNoteTaskWidgetProvider.class));
         for (int id : ids) updateWidget(context, manager, id);
     }
-
     static void updateWidget(Context context, AppWidgetManager manager, int widgetId) {
-        try {
-            renderWidget(context, manager, widgetId);
-        } catch (Throwable error) {
-            Log.e(TAG, "Widget rendering failed; applying safe fallback. widgetId=" + widgetId, error);
-            try {
-                RemoteViews safe = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_fallback);
-                Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    PendingIntent open = PendingIntent.getActivity(context, widgetId + 70000, launch,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-                    safe.setOnClickPendingIntent(R.id.widget_fallback_message, open);
-                }
-                manager.updateAppWidget(widgetId, safe);
-            } catch (Throwable fallbackError) {
-                Log.e(TAG, "Even safe fallback could not be applied. widgetId=" + widgetId, fallbackError);
-            }
-        }
-    }
-
-    private static void renderWidget(Context context, AppWidgetManager manager, int widgetId) throws Exception {
-        JSONArray source = new JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tasks", "[]"));
+        JSONArray source;
+        try { source = new JSONArray(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("tasks", "[]")); }
+        catch (Exception error) { source = new JSONArray(); }
         List<JSONObject> pending = new ArrayList<>();
         for (int i = 0; i < source.length(); i++) {
             JSONObject task = source.optJSONObject(i);
@@ -73,39 +51,54 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
         int width = options == null ? 250 : options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 250);
         int maxRows = height < 145 ? 1 : height < 190 ? 2 : height < 245 ? 4 : height < 320 ? 6 : 7;
         if (width < 150) maxRows = Math.min(maxRows, 1);
-
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_tasks);
         views.setTextViewText(R.id.widget_count, context.getString(R.string.widget_pending_count, pending.size()));
+        views.setContentDescription(R.id.widget_header, "وظایف NavaNote، " + pending.size() + " کار باقی‌مانده");
         views.removeAllViews(R.id.widget_task_list);
         int visible = Math.min(maxRows, pending.size());
         for (int i = 0; i < visible; i++) {
             JSONObject task = pending.get(i);
             String taskId = task.optString("id", "");
             RemoteViews row = new RemoteViews(context.getPackageName(), R.layout.widget_navanote_task_row);
-            String title = task.optString("title", "وظیفه بدون عنوان");
-            row.setTextViewText(R.id.widget_task_title, title);
+            String taskTitle = task.optString("title", "وظیفه بدون عنوان");
+            row.setTextViewText(R.id.widget_task_title, taskTitle);
+            row.setContentDescription(R.id.widget_task_check, "علامت‌زدن وظیفه " + taskTitle + " به‌عنوان انجام‌شده");
             String meta = task.optString("dueDisplay", "");
             if (meta.isEmpty()) meta = task.optString("due", "");
             if (meta.isEmpty()) meta = priorityLabel(task.optString("priority"));
             row.setTextViewText(R.id.widget_task_meta, meta);
             row.setViewVisibility(R.id.widget_task_meta, meta.isEmpty() || width < 150 ? View.GONE : View.VISIBLE);
 
+            boolean modernCheckbox = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+            if (modernCheckbox) {
+                row.setCompoundButtonChecked(R.id.widget_task_check, false);
+            } else {
+                row.setTextViewText(R.id.widget_task_check, "○");
+            }
+
             Intent toggle = new Intent(context, NavaNoteWidgetActionReceiver.class);
             toggle.setAction(ACTION_TOGGLE);
             toggle.putExtra(EXTRA_TASK_ID, taskId);
             toggle.setData(android.net.Uri.parse("navanote://widget/task/" + android.net.Uri.encode(taskId)));
-            PendingIntent action = PendingIntent.getBroadcast(context, (widgetId * 31) + i, toggle,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            row.setOnClickPendingIntent(R.id.widget_task_check, action);
+            int pendingIntentFlags = PendingIntent.FLAG_UPDATE_CURRENT
+                | (modernCheckbox ? PendingIntent.FLAG_MUTABLE : PendingIntent.FLAG_IMMUTABLE);
+            PendingIntent action = PendingIntent.getBroadcast(context, (widgetId * 31) + i, toggle, pendingIntentFlags);
+            if (modernCheckbox) {
+                // Android 12+: pass the actual checked state instead of guessing a toggle.
+                row.setOnCheckedChangeResponse(
+                    R.id.widget_task_check,
+                    RemoteViews.RemoteResponse.fromPendingIntent(action)
+                );
+            } else {
+                // Android 11 and older: a TextView is a RemoteViews-compatible tap target.
+                row.setOnClickPendingIntent(R.id.widget_task_check, action);
+            }
             views.addView(R.id.widget_task_list, row);
         }
         if (pending.isEmpty()) {
             views.setViewVisibility(R.id.widget_empty, View.VISIBLE);
-            views.setTextViewText(R.id.widget_empty, "هنوز وظیفه بازی ثبت نشده است");
-        } else {
-            views.setViewVisibility(R.id.widget_empty, View.GONE);
-        }
-
+            views.setTextViewText(R.id.widget_empty, "همه کارها انجام شده‌اند");
+        } else views.setViewVisibility(R.id.widget_empty, View.GONE);
         Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -117,7 +110,6 @@ public class NavaNoteTaskWidgetProvider extends AppWidgetProvider {
         }
         manager.updateAppWidget(widgetId, views);
     }
-
     private static int priority(String value) {
         if ("urgent".equals(value)) return 0;
         if ("important".equals(value)) return 1;
