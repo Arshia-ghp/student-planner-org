@@ -173,7 +173,9 @@ public class NavaNoteWidgetConfigActivity extends Activity {
         p.setMargins(dp(inset),dp(inset),dp(inset),dp(inset));previewCard.setLayoutParams(p);
         int pad=dp(12+("compact".equals(density)?-2:0));
         previewCard.setPadding(pad,pad,pad,pad);
-        previewTitle.setTextColor(titleColor());previewSubtitle.setTextColor(secondaryColor());\n        previewTitle.setAlpha(1f);previewSubtitle.setAlpha(1f);previewRow1.setAlpha(1f);previewRow2.setAlpha(1f);previewBadge.setAlpha(1f);\n        previewSubtitle.setTypeface(null,Typeface.BOLD);
+        previewTitle.setTextColor(titleColor());previewSubtitle.setTextColor(secondaryColor());
+        previewTitle.setAlpha(1f);previewSubtitle.setAlpha(1f);previewRow1.setAlpha(1f);previewRow2.setAlpha(1f);previewBadge.setAlpha(1f);
+        previewSubtitle.setTypeface(null,Typeface.BOLD);
         previewRow1.setTextColor(titleColor());previewRow2.setTextColor(titleColor());previewBadge.setTextColor(accentColor());
         previewTitle.setTextSize(font+2);previewRow1.setTextSize(font);previewRow2.setTextSize(font);
         previewSubtitle.setTextSize(Math.max(9,font-3));previewBadge.setTextSize(Math.max(9,font-3));
