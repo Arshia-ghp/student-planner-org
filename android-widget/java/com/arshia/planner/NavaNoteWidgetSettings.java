@@ -26,13 +26,13 @@ public final class NavaNoteWidgetSettings {
     public static int fontSize(Context c,int id){return prefs(c).getInt(key(id,"font"),13);}
 
     static int titleColor(Context c,int id){
-        String t=theme(c,id);if("graphite".equals(t))return 0xFFF4F6FA;if("sage".equals(t))return 0xFF263B2D;return 0xFF252A32;
+        String t=theme(c,id);if("graphite".equals(t))return 0xFFFFFFFF;if("sage".equals(t))return 0xFF203A2A;return 0xFF202630;
     }
     static int secondaryColor(Context c,int id){
-        String t=theme(c,id);if("graphite".equals(t))return 0xFFD0D7E0;if("sage".equals(t))return 0xFF617765;return 0xFF6D7784;
+        String t=theme(c,id);if("graphite".equals(t))return 0xFFE7EDF3;if("sage".equals(t))return 0xFF425D49;return 0xFF505B69;
     }
     static int accentColor(Context c,int id){
-        String t=theme(c,id);if("graphite".equals(t))return 0xFFB6D7C0;if("sage".equals(t))return 0xFF477A57;return 0xFF6E887B;
+        String t=theme(c,id);if("graphite".equals(t))return 0xFFC7E9D0;if("sage".equals(t))return 0xFF356B43;return 0xFF466D59;
     }
     static int baseBackground(Context c,int id){
         String t=theme(c,id);if("graphite".equals(t))return 0xFF202A36;if("sage".equals(t))return 0xFFE8F0E7;return 0xFFF3F0E9;
@@ -40,7 +40,7 @@ public final class NavaNoteWidgetSettings {
     static int cornerRadius(Context c,int id){
         String s=shape(c,id);if("soft".equals(s))return 34;if("square".equals(s))return 8;return 22;
     }
-    static int dp(Context c,int value){return Math.round(value*c.getResources().getDisplayMetrics().density);}
+    static int dp(Context c,int value){return Math.round(value*c.getResources().getDisplayMetrics().density);}\n    private static void keepTextOpaque(RemoteViews v,int... ids){for(int id:ids)v.setFloat(id,"setAlpha",1f);}
     static int contentInset(Context c,int id){return dp(c,"compact".equals(density(c,id))?10:14);}
 
     static Bitmap backgroundBitmap(Context c,int id){
@@ -56,7 +56,7 @@ public final class NavaNoteWidgetSettings {
         RectF rect=new RectF(inset,inset,size-inset,size-inset);
         canvas.drawRoundRect(rect,radius,radius,paint);
         Paint stroke=new Paint(Paint.ANTI_ALIAS_FLAG);
-        stroke.setStyle(Paint.Style.STROKE);stroke.setStrokeWidth(2f);stroke.setColor(0x28FFFFFF);
+        stroke.setStyle(Paint.Style.STROKE);stroke.setStrokeWidth(2f);\n        int strokeAlpha=(0x28*alpha)/255;stroke.setColor((strokeAlpha<<24)|0x00FFFFFF);
         canvas.drawRoundRect(rect,radius,radius,stroke);
         return bitmap;
     }
@@ -69,7 +69,7 @@ public final class NavaNoteWidgetSettings {
         v.setTextColor(R.id.widget_settings,secondaryColor(c,id));
         v.setTextViewTextSize(R.id.widget_brand_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id)+2);
         int pad=contentInset(c,id);
-        v.setViewPadding(R.id.widget_content,pad,pad,pad,Math.max(dp(c,5),pad/2));
+        v.setViewPadding(R.id.widget_content,pad,pad,pad,Math.max(dp(c,5),pad/2));\n        keepTextOpaque(v,R.id.widget_brand_title,R.id.widget_count,R.id.widget_empty,R.id.widget_footer,R.id.widget_settings);
     }
     static void applyTaskRowTheme(Context c,int id,RemoteViews row){
         row.setTextColor(R.id.widget_task_title,titleColor(c,id));
@@ -78,7 +78,7 @@ public final class NavaNoteWidgetSettings {
         row.setTextViewTextSize(R.id.widget_task_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id));
         row.setTextViewTextSize(R.id.widget_task_meta,TypedValue.COMPLEX_UNIT_SP,Math.max(9,fontSize(c,id)-3));
         int vertical="compact".equals(density(c,id))?dp(c,1):dp(c,5);
-        row.setViewPadding(R.id.widget_task_row_root,dp(c,2),vertical,dp(c,2),vertical);
+        row.setViewPadding(R.id.widget_task_row_root,dp(c,2),vertical,dp(c,2),vertical);\n        keepTextOpaque(row,R.id.widget_task_title,R.id.widget_task_meta,R.id.widget_task_check);
     }
     static void applyInfoTheme(Context c,int id,RemoteViews v){
         v.setImageViewBitmap(R.id.info_widget_background,backgroundBitmap(c,id));
@@ -90,7 +90,7 @@ public final class NavaNoteWidgetSettings {
         v.setTextColor(R.id.info_widget_settings,secondaryColor(c,id));
         v.setTextViewTextSize(R.id.info_widget_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id)+2);
         int pad=contentInset(c,id);
-        v.setViewPadding(R.id.info_widget_content,pad,pad,pad,Math.max(dp(c,5),pad/2));
+        v.setViewPadding(R.id.info_widget_content,pad,pad,pad,Math.max(dp(c,5),pad/2));\n        keepTextOpaque(v,R.id.info_widget_title,R.id.info_widget_subtitle,R.id.info_widget_count,R.id.info_widget_empty,R.id.info_widget_footer,R.id.info_widget_settings);
     }
     static void applyInfoRowTheme(Context c,int id,RemoteViews row){
         row.setTextColor(R.id.info_row_time,accentColor(c,id));
@@ -100,7 +100,7 @@ public final class NavaNoteWidgetSettings {
         row.setTextViewTextSize(R.id.info_row_title,TypedValue.COMPLEX_UNIT_SP,fontSize(c,id));
         row.setTextViewTextSize(R.id.info_row_meta,TypedValue.COMPLEX_UNIT_SP,Math.max(9,fontSize(c,id)-3));
         int vertical="compact".equals(density(c,id))?dp(c,2):dp(c,6);
-        row.setViewPadding(R.id.info_row_root,dp(c,2),vertical,dp(c,2),vertical);
+        row.setViewPadding(R.id.info_row_root,dp(c,2),vertical,dp(c,2),vertical);\n        keepTextOpaque(row,R.id.info_row_time,R.id.info_row_title,R.id.info_row_meta,R.id.info_row_badge);
     }
     static Intent collectionIntent(Context c,int id,String type){
         Intent intent=new Intent(c,NavaNoteWidgetRemoteViewsService.class);
