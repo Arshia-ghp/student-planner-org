@@ -157,9 +157,9 @@ public class NavaNoteWidgetConfigActivity extends Activity {
         });
     }
     private int baseColor(){if("graphite".equals(theme))return 0xFF202A36;if("sage".equals(theme))return 0xFFE8F0E7;return 0xFFF3F0E9;}
-    private int titleColor(){if("graphite".equals(theme))return 0xFFF4F6FA;if("sage".equals(theme))return 0xFF263B2D;return 0xFF252A32;}
-    private int secondaryColor(){if("graphite".equals(theme))return 0xFFD0D7E0;if("sage".equals(theme))return 0xFF617765;return 0xFF6D7784;}
-    private int accentColor(){if("graphite".equals(theme))return 0xFFB6D7C0;if("sage".equals(theme))return 0xFF477A57;return 0xFF6E887B;}
+    private int titleColor(){if("graphite".equals(theme))return 0xFFFFFFFF;if("sage".equals(theme))return 0xFF203A2A;return 0xFF202630;}
+    private int secondaryColor(){if("graphite".equals(theme))return 0xFFE7EDF3;if("sage".equals(theme))return 0xFF425D49;return 0xFF505B69;}
+    private int accentColor(){if("graphite".equals(theme))return 0xFFC7E9D0;if("sage".equals(theme))return 0xFF356B43;return 0xFF466D59;}
     private void changed(){if(restoring)return;refreshPreview();persistAndRefresh();}
     private void refreshPreview(){
         if(previewCard==null)return;
@@ -173,7 +173,7 @@ public class NavaNoteWidgetConfigActivity extends Activity {
         p.setMargins(dp(inset),dp(inset),dp(inset),dp(inset));previewCard.setLayoutParams(p);
         int pad=dp(12+("compact".equals(density)?-2:0));
         previewCard.setPadding(pad,pad,pad,pad);
-        previewTitle.setTextColor(titleColor());previewSubtitle.setTextColor(secondaryColor());
+        previewTitle.setTextColor(titleColor());previewSubtitle.setTextColor(secondaryColor());\n        previewTitle.setAlpha(1f);previewSubtitle.setAlpha(1f);previewRow1.setAlpha(1f);previewRow2.setAlpha(1f);previewBadge.setAlpha(1f);\n        previewSubtitle.setTypeface(null,Typeface.BOLD);
         previewRow1.setTextColor(titleColor());previewRow2.setTextColor(titleColor());previewBadge.setTextColor(accentColor());
         previewTitle.setTextSize(font+2);previewRow1.setTextSize(font);previewRow2.setTextSize(font);
         previewSubtitle.setTextSize(Math.max(9,font-3));previewBadge.setTextSize(Math.max(9,font-3));
