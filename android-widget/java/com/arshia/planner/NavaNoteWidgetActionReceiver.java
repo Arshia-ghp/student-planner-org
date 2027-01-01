@@ -3,7 +3,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.widget.RemoteViews;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.UUID;
@@ -23,10 +22,7 @@ public class NavaNoteWidgetActionReceiver extends BroadcastReceiver {
                 boolean previous = task.optBoolean("done", false);
                 long baseUpdatedAt = task.optLong("updatedAt", 0);
                 long now = System.currentTimeMillis();
-                boolean next = intent.hasExtra(RemoteViews.EXTRA_CHECKED)
-                    ? intent.getBooleanExtra(RemoteViews.EXTRA_CHECKED, previous)
-                    : !previous;
-                if (next == previous) break;
+                boolean next = !previous;
                 task.put("done", next);
                 task.put("updatedAt", now);
                 JSONObject action = new JSONObject();
