@@ -79,6 +79,18 @@ for (const entry of fs.readdirSync(assetsRoot, { withFileTypes: true })) {
   copyTree(path.join(assetsRoot, entry.name), path.join(androidRoot, 'res', entry.name))
 }
 
+// Use the selected NavaNote logo as a transparent mark everywhere; never paint a white/cream tile behind it.
+const transparentLogo = path.join(root, 'brand-assets', 'NavaNote-logo-transparent-512.png')
+if (!fs.existsSync(transparentLogo)) throw new Error('Transparent NavaNote logo asset is missing.')
+const mipmapRoot = path.join(androidRoot, 'res')
+for (const density of ['mdpi', 'hdpi', 'xhdpi', 'xxhdpi', 'xxxhdpi']) {
+  const directory = path.join(mipmapRoot, `mipmap-${density}`)
+  fs.mkdirSync(directory, { recursive: true })
+  for (const name of ['ic_launcher.png', 'ic_launcher_round.png']) {
+    fs.copyFileSync(transparentLogo, path.join(directory, name))
+  }
+}
+
 // Install the native task-widget implementation. These sources are kept outside the
 // generated Capacitor project because CI recreates android/ from scratch on every build.
 const widgetRoot = path.join(root, 'android-widget')
