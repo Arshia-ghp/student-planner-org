@@ -10,12 +10,12 @@
    <TextView android:id="@+id/info_widget_title" android:layout_width="0dp" android:layout_height="wrap_content"
     android:layout_weight="1" android:text="برنامهٔ امروز" android:textColor="#252A32" android:textSize="15sp" android:textStyle="bold"/>
    <TextView android:id="@+id/info_widget_count" android:layout_width="wrap_content" android:layout_height="wrap_content"
-    android:textColor="#637B70" android:textSize="10sp"/>
+    android:textColor="#466D59" android:textSize="10sp" android:textStyle="bold"/>
    <TextView android:id="@+id/info_widget_settings" android:layout_width="30dp" android:layout_height="30dp"
     android:gravity="center" android:text="⚙" android:textColor="#68717D" android:textSize="16sp"/>
   </LinearLayout>
   <TextView android:id="@+id/info_widget_subtitle" android:layout_width="match_parent" android:layout_height="wrap_content"
-   android:maxLines="1" android:ellipsize="end" android:textColor="#68717D" android:textSize="10sp" android:paddingBottom="6dp"/>
+   android:maxLines="1" android:ellipsize="end" android:textColor="#505B69" android:textSize="10sp" android:textStyle="bold" android:paddingBottom="6dp"/>
   <TextView android:layout_width="match_parent" android:layout_height="1dp" android:background="#33969A9E" android:text=""/>
   <ListView android:id="@+id/info_widget_list" android:layout_width="match_parent" android:layout_height="0dp"
    android:layout_weight="1" android:divider="#22969A9E" android:dividerHeight="2dp"
@@ -24,8 +24,8 @@
    android:paddingTop="4dp" android:paddingBottom="2dp"/>
   <TextView android:id="@+id/info_widget_empty" android:layout_width="match_parent" android:layout_height="wrap_content"
    android:gravity="center" android:padding="9dp" android:text="موردی برای نمایش وجود ندارد"
-   android:textColor="#68717D" android:textSize="11sp" android:visibility="gone"/>
+   android:textColor="#505B69" android:textSize="11sp" android:textStyle="bold" android:visibility="gone"/>
   <TextView android:id="@+id/info_widget_footer" android:layout_width="match_parent" android:layout_height="wrap_content"
-   android:gravity="end" android:paddingTop="4dp" android:text="باز کردن NavaNote  ›" android:textColor="#68717D" android:textSize="10sp"/>
+   android:gravity="end" android:paddingTop="4dp" android:text="باز کردن NavaNote  ›" android:textColor="#505B69" android:textSize="10sp" android:textStyle="bold"/>
  </LinearLayout>
 </FrameLayout>
